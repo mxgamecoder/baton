@@ -1,7 +1,21 @@
 {
   "name": "@lumorapp/baton",
   "version": "0.4.8",
-  "description": "Two equal coding agents in one terminal — Alex and Nova. Self-contained; downloads its own bundle on first run.",
+  "description": "Two equal coding agents in one terminal — Alex and Nova. Connects to Lumora Raw AI and syncs workspaces with baton.lumorapp.app.",
+  "homepage": "https://baton.lumorapp.app",
+  "bugs": {
+    "url": "https://github.com/mxgamecoder/baton/issues"
+  },
+  "keywords": [
+    "baton",
+    "lumora",
+    "rawai",
+    "opencode",
+    "ai-coding",
+    "pair-programming",
+    "terminal",
+    "cli"
+  ],
   "license": "MIT",
   "bin": {
     "baton": "bin/baton.js"

@@ -1,45 +1,38 @@
 # @lumorapp/baton
 
-**Two equal coding agents in one terminal** — Alex (left) and Nova (right). One
-works, the other watches and can steer it mid-task.
+**Two equal coding agents in one terminal** — **Alex** and **Nova** work side by side, review and steer each other live, connect directly to **Lumora Raw AI**, and sync your workspaces with [baton.lumorapp.app](https://baton.lumorapp.app).
 
-This npm package is a **thin launcher**. On first run it downloads the self-contained
-baton bundle for your platform once, caches it under `~/.baton/runtime/`,
-then starts the real binary. After that, runs are instant.
+This npm package is a **thin launcher**. On first run it downloads the standalone Baton bundle (`v0.4.8`) from [GitHub Releases](https://github.com/mxgamecoder/baton/releases/tag/v0.4.8), caches it under `~/.baton/runtime/0.4.8/`, and runs the native binary. No Bun, tmux, or separate OpenCode install required.
 
-Nothing else is required: no bun, no separate OpenCode install, no tmux.
-
-## Install
+## Quick start
 
 ```sh
 npm i -g @lumorapp/baton
-baton login                # connect Lumora + auto-configure Raw AI
-cd your-project && baton   # start Alex + Nova (auto-syncs when logged in)
+
+baton login              # connect Lumora + auto-configure Raw AI
+cd your-project && baton # start Alex + Nova (auto-syncs with baton.lumorapp.app)
 ```
 
-## Platforms
+## Key commands
 
-| Platform | Status |
-|---|---|
-| Linux x64 | supported |
-| Windows x64 | supported |
-| Linux arm64 (Termux / ARM64) | supported |
+- `baton` — launch the **Alex | Nova** split terminal (auto-pulls cloud edits on start and pushes changes on exit when logged in)
+- `baton login` / `baton lumora` — sign in with your Lumora account and auto-provision a Raw AI key (`rawai/rawai`)
+- `baton sync` — two-way sync workspace files, relay notes, and Alex/Nova sessions with `baton.lumorapp.app`
+- `baton sync resolve <file> <keep-pc|use-cloud|merge>` — safely resolve conflicts without overwriting PC files (`<name>.cloud-conflict.<ext>`)
+- `baton link` — print local + `trycloudflare.com` HTTPS URL for phone/browser access
+- `baton status` — inspect server, Lumora auth, sync state, and active pair
 
-## What it does
+## Supported platforms
 
-- `baton` starts a pair: two full agent panes in one window.
-- `baton login` connects your Lumora account, provisions a Raw AI key automatically, and enables cloud sync.
-- `baton sync` pushes/pulls your workspace & agent session context with `baton.lumorapp.app` safely (never overwriting locally modified files — conflicting cloud copies save beside as `<name>.cloud-conflict.<ext>`).
-- `F7` / `F8` or clicking a pane moves the keyboard.
-- Tools: `baton.watch`, `baton.steer`, `baton.handoff`, `baton.done`, `baton.fyi`.
-
-The bundle lives in `~/.baton/runtime/0.4.8/`; your config and sessions live in
-`~/.baton/`. Delete `~/.baton/runtime` to force a fresh download.
+| Platform | Architecture | Status |
+|---|---|---|
+| Windows | x64 (`windows-x64`) | Supported |
+| Linux | x64 (`linux-x64`) | Supported |
+| Linux / Termux | arm64 (`linux-arm64`) | Supported |
 
 ## Manual download
 
-The same bundles are published at
-`https://github.com/mxgamecoder/baton/releases/download/v0.4.8/` (`baton-<version>-<platform>.zip` plus `.sha256`).
-Unzip anywhere and run `baton` (`baton.exe` on Windows).
+Release bundles (`.zip` + `.sha256`) are published at
+[github.com/mxgamecoder/baton/releases/tag/v0.4.8](https://github.com/mxgamecoder/baton/releases/tag/v0.4.8).
 
-Source, patches and build scripts: `https://github.com/mxgamecoder/baton`.
+Source, docs & cloud workbench: [github.com/mxgamecoder/baton](https://github.com/mxgamecoder/baton) · [baton.lumorapp.app](https://baton.lumorapp.app)
