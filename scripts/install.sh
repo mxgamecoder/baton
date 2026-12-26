@@ -34,12 +34,16 @@ else
 fi
 
 mkdir -p "$runtime" "$bin_dir"
-if command -v unzip >/dev/null 2>&1; then
-  unzip -oq "$tmp" -d "$runtime"
-else
-  echo "unzip is required (Termux: pkg install unzip)" >&2
-  exit 1
+if ! command -v unzip >/dev/null 2>&1; then
+  if command -v pkg >/dev/null 2>&1; then
+    echo "Installing unzip (Termux)..."
+    pkg install -y unzip
+  else
+    echo "unzip is required to extract baton." >&2
+    exit 1
+  fi
 fi
+unzip -oq "$tmp" -d "$runtime"
 rm -f "$tmp"
 
 package="$runtime/baton-$version-$os-$arch"
