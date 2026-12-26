@@ -63,10 +63,44 @@ index e25084b..4b02110 100644
                                required: true,
                                custom: false,
 diff --git a/packages/tui/src/app.tsx b/packages/tui/src/app.tsx
-index 88939eb..bac779f 100644
+index 88939eb..06978a1 100644
 --- a/packages/tui/src/app.tsx
 +++ b/packages/tui/src/app.tsx
-@@ -607,27 +607,66 @@ function App() {
+@@ -503,8 +503,8 @@ function App() {
+       .environment({ sessionID: session.id, variables: terminalEnvironment.variables })
+       .catch(toast.error)
+   })
+-  const [layout, updateLayout] = useStorage().store<{ verticalTabsWidth?: number }>("layout", {
+-    initial: { verticalTabsWidth: SESSION_SIDEBAR_WIDTH },
++  const [layout, updateLayout] = useStorage().store<{ verticalTabsWidth?: number; splitPercent?: number }>("layout", {
++    initial: { verticalTabsWidth: SESSION_SIDEBAR_WIDTH, splitPercent: 50 },
+   })
+   const tabsResize = createPaneResize({
+     value: () => layout.verticalTabsWidth ?? SESSION_SIDEBAR_WIDTH,
+@@ -518,6 +518,22 @@ function App() {
+       }).catch((error) => console.error("Failed to persist TUI layout", error))
+     },
+   })
++  // baton split: draggable divider between Alex (left) and Nova (right), persisted in TUI layout.
++  const splitResize = createPaneResize({
++    value: () => layout.splitPercent ?? 50,
++    defaultValue: () => 50,
++    clamp: (percent) => Math.max(20, Math.min(80, percent)),
++    fromMouse: (event) => Math.round((event.x / Math.max(1, dimensions().width)) * 100),
++    contains: (event, percent) => {
++      const boundary = Math.round((percent / 100) * dimensions().width)
++      return event.x >= boundary - 1 && event.x <= boundary + 1
++    },
++    onCommit: (percent) => {
++      void updateLayout((draft) => {
++        draft.splitPercent = percent
++      }).catch((error) => console.error("Failed to persist baton split width", error))
++    },
++  })
+   const [openSessions, setOpenSessions] = createSignal<SessionInfo[]>([])
+   // Toast once when an MCP server enters a failed or needs-auth state so the user knows to act,
+   // without having to open the status panel. Tracking the last alerted status avoids re-toasting
+@@ -607,27 +623,93 @@ function App() {
      if (!terminalTitleEnabled()) return
  
      if (route.data.type === "home") {
@@ -127,17 +161,44 @@ index 88939eb..bac779f 100644
 +          if (args.peer) route.navigate({ type: "session", sessionID: args.peer })
 +        },
 +      },
++      {
++        id: "split.width.decrease",
++        title: "Narrow the left agent pane",
++        run: () => {
++          void updateLayout((draft) => {
++            draft.splitPercent = Math.max(20, (draft.splitPercent ?? 50) - 5)
++          }).catch((error) => console.error("Failed to persist baton split width", error))
++        },
++      },
++      {
++        id: "split.width.increase",
++        title: "Widen the left agent pane",
++        run: () => {
++          void updateLayout((draft) => {
++            draft.splitPercent = Math.min(80, (draft.splitPercent ?? 50) + 5)
++          }).catch((error) => console.error("Failed to persist baton split width", error))
++        },
++      },
++      {
++        id: "split.width.reset",
++        title: "Reset the split to 50/50",
++        run: () => {
++          void updateLayout((draft) => {
++            draft.splitPercent = 50
++          }).catch((error) => console.error("Failed to persist baton split width", error))
++        },
++      },
 +    ],
 +  }))
 +  Keymap.createLayer(() => ({
 +    mode: "global",
 +    enabled: () => splitOther() !== undefined,
-+    bindings: ["split.left", "split.right"],
++    bindings: ["split.left", "split.right", "split.width.decrease", "split.width.increase", "split.width.reset"],
 +  }))
    const startupPrompt = args.prompt ? { text: args.prompt, files: [], agents: [], pasted: [] } : undefined
    onMount(() => {
      batch(() => {
-@@ -758,7 +797,8 @@ function App() {
+@@ -758,7 +840,8 @@ function App() {
                location.error?.location,
              ),
            })
@@ -147,7 +208,7 @@ index 88939eb..bac779f 100644
            if (model) local.model.set(model)
            dialog.clear()
          },
-@@ -1020,7 +1060,7 @@ function App() {
+@@ -1020,7 +1103,7 @@ function App() {
          ? [
              {
                name: "opencode.update",
@@ -156,7 +217,7 @@ index 88939eb..bac779f 100644
                slash: { name: "update" },
                run: () => updater.open?.("manual"),
                category: "System",
-@@ -1387,26 +1427,96 @@ function App() {
+@@ -1387,26 +1470,124 @@ function App() {
          onMouseDragEnd={tabsResize.onMouseDragEnd}
          onMouseUp={tabsResize.onMouseUp}
        >
@@ -175,11 +236,21 @@ index 88939eb..bac779f 100644
                  <Match when={route.data.type === "home"}>
 -                  <Home />
 +                  <Show when={splitOther()} fallback={<Home />}>
-+                    <box flexGrow={1} flexDirection="row" minWidth={0} minHeight={0}>
-+                      <box flexGrow={1} flexBasis={0} minWidth={0} minHeight={0}>
++                    <box
++                      flexGrow={1}
++                      flexDirection="row"
++                      minWidth={0}
++                      minHeight={0}
++                      position="relative"
++                      onMouseDrag={splitResize.onMouseDrag}
++                      onMouseDragEnd={splitResize.onMouseDragEnd}
++                      onMouseUp={splitResize.onMouseUp}
++                    >
++                      <box width={`${splitResize.size()}%`} minWidth={0} minHeight={0}>
 +                        <Home />
 +                      </box>
-+                      <box flexGrow={1} flexBasis={0} minWidth={0} minHeight={0}>
++                      <box width={1} height="100%" backgroundColor={theme.background.raised.default} />
++                      <box flexGrow={1} minWidth={0} minHeight={0}>
 +                        <SessionFrame
 +                          sessionID={args.peer!}
 +                          verticalTabsWidth={0}
@@ -188,6 +259,10 @@ index 88939eb..bac779f 100644
 +                          onActivate={() => route.navigate({ type: "session", sessionID: args.peer! })}
 +                        />
 +                      </box>
++                      <PaneResizeHandle
++                        resize={splitResize}
++                        left={Math.round((splitResize.size() / 100) * dimensions().width) - 1}
++                      />
 +                    </box>
 +                  </Show>
                  </Match>
@@ -207,8 +282,17 @@ index 88939eb..bac779f 100644
 +                          />
 +                        }
 +                      >
-+                        <box flexGrow={1} flexDirection="row" minWidth={0} minHeight={0}>
-+                          <box flexGrow={1} flexBasis={0} minWidth={0} minHeight={0} position="relative">
++                        <box
++                          flexGrow={1}
++                          flexDirection="row"
++                          minWidth={0}
++                          minHeight={0}
++                          position="relative"
++                          onMouseDrag={splitResize.onMouseDrag}
++                          onMouseDragEnd={splitResize.onMouseDragEnd}
++                          onMouseUp={splitResize.onMouseUp}
++                        >
++                          <box width={`${splitResize.size()}%`} minWidth={0} minHeight={0} position="relative">
 +                            <SessionFrame
 +                              sessionID={splitLeft() ?? sessionID}
 +                              verticalTabsWidth={0}
@@ -235,7 +319,8 @@ index 88939eb..bac779f 100644
 +                              />
 +                            </Show>
 +                          </box>
-+                          <box flexGrow={1} flexBasis={0} minWidth={0} minHeight={0} position="relative">
++                          <box width={1} height="100%" backgroundColor={theme.background.raised.default} />
++                          <box flexGrow={1} minWidth={0} minHeight={0} position="relative">
 +                            <SessionFrame
 +                              sessionID={args.peer!}
 +                              verticalTabsWidth={0}
@@ -255,11 +340,31 @@ index 88939eb..bac779f 100644
 +                              />
 +                            </Show>
 +                          </box>
++                          <PaneResizeHandle
++                            resize={splitResize}
++                            left={Math.round((splitResize.size() / 100) * dimensions().width) - 1}
++                          />
 +                        </box>
 +                      </Show>
                      )}
                    </Show>
                  </Match>
+diff --git a/packages/tui/src/config/keybind.ts b/packages/tui/src/config/keybind.ts
+index 2f80c60..f850a79 100644
+--- a/packages/tui/src/config/keybind.ts
++++ b/packages/tui/src/config/keybind.ts
+@@ -95,6 +95,11 @@ export const Definitions = {
+   "session.sidebar.toggle": keybind("<leader>b", "Toggle sidebar"),
+   "pane.focus.left": keybind("<leader>left", "Focus session pane"),
+   "pane.focus.right": keybind("<leader>right", "Focus right pane"),
++  "split.left": keybind("f7", "baton: take the left agent"),
++  "split.right": keybind("f8", "baton: take the right agent"),
++  "split.width.decrease": keybind("<leader>[", "baton: narrow the left agent pane"),
++  "split.width.increase": keybind("<leader>]", "baton: widen the left agent pane"),
++  "split.width.reset": keybind("<leader>0", "baton: reset the split to 50/50"),
+   "terminal.select": keybind("<leader>down", "Select terminal"),
+   "terminal.toggle": keybind("<leader>t", "Toggle terminal pane"),
+   "terminal.close": keybind("<leader>up", "Close terminal pane"),
 diff --git a/packages/tui/src/attention.ts b/packages/tui/src/attention.ts
 index 544668d..2220a33 100644
 --- a/packages/tui/src/attention.ts
@@ -430,19 +535,6 @@ index 92f595a..f002662 100644
    }),
    mouse: Schema.optional(Schema.Boolean).annotate({ description: "Enable terminal mouse capture" }),
    cursor: Schema.optional(Cursor),
-diff --git a/packages/tui/src/config/keybind.ts b/packages/tui/src/config/keybind.ts
-index 2f80c60..d18d26a 100644
---- a/packages/tui/src/config/keybind.ts
-+++ b/packages/tui/src/config/keybind.ts
-@@ -95,6 +95,8 @@ export const Definitions = {
-   "session.sidebar.toggle": keybind("<leader>b", "Toggle sidebar"),
-   "pane.focus.left": keybind("<leader>left", "Focus session pane"),
-   "pane.focus.right": keybind("<leader>right", "Focus right pane"),
-+  "split.left": keybind("f7", "baton: take the left agent"),
-+  "split.right": keybind("f8", "baton: take the right agent"),
-   "terminal.select": keybind("<leader>down", "Select terminal"),
-   "terminal.toggle": keybind("<leader>t", "Toggle terminal pane"),
-   "terminal.close": keybind("<leader>up", "Close terminal pane"),
 diff --git a/packages/tui/src/context/args.tsx b/packages/tui/src/context/args.tsx
 index 8a9a852..e804334 100644
 --- a/packages/tui/src/context/args.tsx

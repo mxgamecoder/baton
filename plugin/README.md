@@ -4,7 +4,7 @@
 steer it mid-task — or take over. Built on [OpenCode](https://github.com/anomalyco/opencode)
 (MIT); baton is a thin layer on top of its agents, tools, sessions and TUI.
 
-> Status: **0.4.4 (dev)**. One binary, no tmux. Tested on Ubuntu; macOS/Windows
+> Status: **0.4.7**. One binary, no tmux. Tested on Ubuntu; macOS/Windows
 > builds are produced but need a smoke test on real hardware.
 
 ## The pair
@@ -25,6 +25,7 @@ binary on every launch.
 | Type | the focused half |
 | Click a pane | takes the keyboard for that half |
 | `F7` / `F8` | take the left / right half |
+| drag divider / `<leader>[` `<leader>]` | resize the split between Alex and Nova (`<leader>0` resets to 50/50, 20–80% range) |
 | `/new` | opens a new session in the left half — Nova stays visible on the right the whole time |
 | `Esc` | interrupts the running turn in the focused half |
 
@@ -56,6 +57,20 @@ baton auth                        # add a provider (stored under ~/.baton)
 baton models                      # what you have
 baton model <provider/model>      # default for both halves, then relaunch
 ```
+
+### Raw AI (Lumora)
+
+Baton ships **Lumora Raw AI** (`rawai/rawai`, OpenAI-compatible at
+`https://rawai.lumorapp.app/v1`) as a built-in provider — no config editing needed:
+
+```sh
+baton auth rawai lmr_YOUR_KEY     # saves the key in ~/.baton/xdg/data/opencode/auth.json
+# or: export RAWAI_API_KEY=lmr_YOUR_KEY before launching baton
+baton model rawai/rawai           # default for both halves, then relaunch
+```
+
+Billing is per token (input 2 coins/1k, output 6 coins/1k; 2× during peak hours,
+20K free API tokens/month for free plans).
 
 The chosen model is **preselected**, not locked: switch it in the app and it stays.
 The footer shows the live choice (`Alex · DeepSeek V4.1 Flash · Lumora Router`).
@@ -92,10 +107,10 @@ still works for a specific URL.
 ## Install
 
 ```sh
-unzip baton-0.4.6-linux-x64.zip
-./baton-0.4.6-linux-x64/baton auth      # your provider
-./baton-0.4.6-linux-x64/baton model <provider/model>
-cd your-project && /path/to/baton-0.4.6-linux-x64/baton
+unzip baton-0.4.7-linux-x64.zip
+./baton-0.4.7-linux-x64/baton auth      # your provider
+./baton-0.4.7-linux-x64/baton model <provider/model>
+cd your-project && /path/to/baton-0.4.7-linux-x64/baton
 ```
 
 The folder is the whole install: compiled launcher, baton's own OpenCode binary and
@@ -107,6 +122,7 @@ the plugin. No bun, no node, no tmux, no separate opencode.
 cd your-project
 baton             # start (or attach to) the pair
 baton status      # home, server, pair, recent messages
+baton link        # local + HTTPS tunnel URL for phone / browser access
 baton restart     # restart baton's own server
 baton kill        # stop the pair and delete its sessions
 baton --version   # baton 0.4.5 (baton v2.0.28)
@@ -114,6 +130,13 @@ baton --version   # baton 0.4.5 (baton v2.0.28)
 
 A project that already has a pair keeps it. A pair from an older build (different
 agent names, or sessions that no longer exist) is recreated automatically.
+
+## Phone (Termux)
+
+On Android, install the `linux-arm64` bundle inside Termux, then run `baton link`.
+It prints `http://127.0.0.1:49395` for the phone's own browser and, with
+`cloudflared` installed, opens an HTTPS tunnel URL you can open from any browser
+or paste into the baton web workspace at `baton.lumorapp.app`.
 
 ## Build
 

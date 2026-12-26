@@ -9,6 +9,17 @@ import { fileURLToPath } from "node:url"
 import { makeStore } from "../src/store.js"
 import type { Pair } from "../src/types.js"
 
+// Lumora's Raw AI is OpenAI-compatible. Ship it as a built-in custom provider so
+// baton works with it out of the box. Credentials come from RAWAI_API_KEY or
+// `baton auth rawai <key>` (stored under baton's own data dir).
+const RAW_AI_PROVIDER = {
+  name: "Lumora Raw AI",
+  env: ["RAWAI_API_KEY"],
+  package: "@opencode/ai/providers/openai-compatible",
+  settings: { baseURL: "https://rawai.lumorapp.app/v1" },
+  models: { rawai: { name: "Raw AI" } },
+}
+
 // Where this launcher lives. In a bundled install that folder holds the launcher
 // binary, its `plugin/` dir and its own opencode; when run from source it is the
 // plugin package dir. `import.meta.url` points inside bunfs in a compiled binary
@@ -66,7 +77,7 @@ const OPENCODE =
       ? BATON_BIN
       : "opencode")
 // Fixed names: the two halves are equal, but users cannot rename them.
-const BATON_VERSION = "0.4.6"
+const BATON_VERSION = "0.4.7"
 const LEFT_AGENT = "alex"
 const RIGHT_AGENT = "nova"
 
@@ -142,6 +153,22 @@ async function status() {
 
 async function auth() {
   await ensureHome()
+  if (process.argv[3] === "rawai") {
+    const key = process.argv[4]
+    if (!key) {
+      console.log("usage: baton auth rawai <lmr_...>")
+      console.log("or set RAWAI_API_KEY in your environment before launching baton")
+      process.exit(1)
+    }
+    const authFile = path.join(DATA_DIR, "auth.json")
+    await mkdir(DATA_DIR, { recursive: true })
+    const auth = JSON.parse(await readFile(authFile, "utf8").catch(() => "{}")) as Record<string, unknown>
+    auth.rawai = { type: "api", key }
+    await writeFile(authFile, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 })
+    console.log("Raw AI (Lumora) key saved in baton's own auth.json")
+    console.log("next: `baton model rawai/rawai`, then relaunch the pair")
+    return
+  }
   console.log(`configuring providers for baton (${CONFIG_DIR}) — not your opencode`)
   const result = spawnSync(OPENCODE, ["auth", "login"], {
     stdio: "inherit",
@@ -173,6 +200,33 @@ async function model() {
   console.log("relaunch the pair (or `baton restart`) to pick it up")
 }
 
+/**
+ * Phone / browser access: print the local URL of baton's own server and, when
+ * cloudflared is available, open a quick HTTPS tunnel so a phone browser (or the
+ * baton.lumorapp.app workspace UI) can reach it without mixed-content issues.
+ */
+async function link() {
+  const password = await ensurePassword()
+  await ensureServer(password)
+  const local = `http://127.0.0.1:${PORT}`
+  console.log(`baton local:    ${local}`)
+  console.log(`password:       (baton's own server password, stored in ${BATON_HOME}/server-password)`)
+  if (!has("cloudflared")) {
+    console.log("")
+    console.log("for phone access, install cloudflared (Termux: pkg install cloudflared) then run `baton link` again")
+    return
+  }
+  console.log("starting HTTPS tunnel (Ctrl+C to stop)...")
+  const child = spawn("cloudflared", ["tunnel", "--url", local], { stdio: ["ignore", "pipe", "pipe"] })
+  const scan = (chunk: Buffer) => {
+    const text = chunk.toString()
+    const url = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)
+    if (url) console.log(`baton phone:    ${url[0]}`)
+  }
+  child.stdout.on("data", scan)
+  child.stderr.on("data", scan)
+}
+
 async function version() {
   const base = spawnSync(OPENCODE, ["--version"], { encoding: "utf8" })
   const opencode = (base.stdout ?? "").trim() || "unknown"
@@ -196,13 +250,20 @@ async function ensureHome() {
   // Exactly one baton plugin: drop stale checkouts of the same package, keep everything else.
   const kept = plugins.filter((entry) => !isStaleBatonEntry(entry))
   const next = kept.includes(PLUGIN_DIR) ? kept : [...kept, PLUGIN_DIR]
+  const providers =
+    config.providers && typeof config.providers === "object" && !Array.isArray(config.providers)
+      ? (config.providers as Record<string, unknown>)
+      : {}
+  const needsRawAI = providers.rawai === undefined
   const needsWrite =
     existing === undefined ||
     config.autoupdate !== false ||
     config.$schema === undefined ||
     next.length !== plugins.length ||
-    !plugins.includes(PLUGIN_DIR)
+    !plugins.includes(PLUGIN_DIR) ||
+    needsRawAI
   config.plugins = next
+  if (needsRawAI) config.providers = { ...providers, rawai: RAW_AI_PROVIDER }
   // Never check opencode's updater: baton is its own build, not an opencode install.
   config.autoupdate = false
   if (config.$schema === undefined) config.$schema = "https://opencode.ai/config.json"
@@ -409,7 +470,7 @@ const powerShellQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function usage() {
-  console.log("usage: baton [up|kill|status|auth|model|models|restart|version]")
+  console.log("usage: baton [up|kill|status|auth|auth rawai <key>|model|models|link|restart|version]")
   process.exit(1)
 }
 
@@ -420,6 +481,7 @@ else if (command === "status") await status()
 else if (command === "auth" || command === "login") await auth()
 else if (command === "model") await model()
 else if (command === "models") await models()
+else if (command === "link") await link()
 else if (command === "restart") await restart()
 else if (command === "up" || command === "start") await up()
 else usage()

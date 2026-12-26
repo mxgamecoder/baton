@@ -10,7 +10,7 @@ layer on top of OpenCode's agents, tools, sessions and TUI: one binary, no tmux.
 npm i -g @lumorapp/baton
 ```
 
-> **Status: 0.4.6.** Tested on Ubuntu; macOS and Windows builds are produced but
+> **Status: 0.4.7.** Tested on Ubuntu; macOS and Windows builds are produced but
 > still want a smoke test on real hardware.
 
 ## What it is
