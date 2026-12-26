@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.sh | sh
 set -eu
 
-version=0.4.7
+version=0.4.8
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
 case "$arch" in
@@ -52,6 +52,10 @@ for name in baton opencode; do
   cp -f "$package/$name" "$bin_dir/$name"
   chmod +x "$bin_dir/$name"
 done
+if [ -d "$package/plugin" ]; then
+  rm -rf "$bin_dir/plugin"
+  cp -r "$package/plugin" "$bin_dir/plugin"
+fi
 
 profile="$home_dir/.profile"
 case ":$PATH:" in
@@ -66,10 +70,10 @@ export PATH="$bin_dir:$PATH"
 
 echo ''
 echo 'Baton installed under Lumora. Next steps:'
-echo '  baton auth                          # add an AI provider'
-echo '  baton auth rawai lmr_YOUR_KEY       # Lumora Raw AI (built-in)'
-echo '  baton model rawai/rawai             # default for Alex & Nova'
+echo '  baton login                         # connect Lumora + auto Raw AI + sync'
+echo '  baton auth                          # add another AI provider'
 echo '  cd your-project; baton              # start Alex + Nova'
+echo '  baton sync                          # sync workspace with baton.lumorapp.app'
 echo '  baton link                          # local / HTTPS URL for phone access'
 echo '  (restart your shell if baton is not found yet)'
 echo ''

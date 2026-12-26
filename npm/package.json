@@ -1,6 +1,6 @@
 {
   "name": "@lumorapp/baton",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "Two equal coding agents in one terminal — Alex and Nova. Self-contained; downloads its own bundle on first run.",
   "license": "MIT",
   "bin": {

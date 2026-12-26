@@ -7,6 +7,19 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { makeStore } from "../src/store.js"
+import {
+  clearLumoraSession,
+  DEFAULT_BATON_SITE,
+  DEFAULT_LUMORA_API,
+  provisionRawAiInBatonHome,
+  readLumoraSession,
+  readSyncState,
+  resolveSyncConflict,
+  runLumoraLogin,
+  syncPullProject,
+  syncPushProject,
+  workspaceSlug,
+} from "../src/sync.js"
 import type { Pair } from "../src/types.js"
 
 // Lumora's Raw AI is OpenAI-compatible. Ship it as a built-in custom provider so
@@ -24,20 +37,21 @@ const RAW_AI_PROVIDER = {
 // binary, its `plugin/` dir and its own opencode; when run from source it is the
 // plugin package dir. `import.meta.url` points inside bunfs in a compiled binary
 // (`file:///$bunfs/...`), so it cannot be used to find sibling files.
+const BATON_HOME = process.env.BATON_HOME ?? path.join(os.homedir(), ".baton")
+process.env.BATON_HOME = BATON_HOME
+
 const SELF_DIR = path.dirname(process.execPath)
-const BUNDLE_DIR = existsSync(path.join(SELF_DIR, "plugin", "index.ts")) ? SELF_DIR : undefined
+const BUNDLE_DIR = existsSync(path.join(SELF_DIR, "plugin", "index.ts"))
+  ? SELF_DIR
+  : existsSync(path.join(BATON_HOME, "bin", "plugin", "index.ts"))
+    ? path.join(BATON_HOME, "bin")
+    : undefined
 const PLUGIN_DIR =
   process.env.BATON_PLUGIN_DIR ??
   (BUNDLE_DIR === undefined
     ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
     : path.join(BUNDLE_DIR, "plugin"))
 const AGENTS_DIR = path.join(PLUGIN_DIR, "agents")
-
-// Baton is self-contained: its own home, config, data, server and password.
-// Every XDG directory opencode uses is redirected under ~/.baton, so baton never
-// reads the user's config, providers, auth, sessions or theme.
-const BATON_HOME = process.env.BATON_HOME ?? path.join(os.homedir(), ".baton")
-process.env.BATON_HOME = BATON_HOME
 const XDG = {
   config: path.join(BATON_HOME, "xdg", "config"),
   data: path.join(BATON_HOME, "xdg", "data"),
@@ -77,7 +91,7 @@ const OPENCODE =
       ? BATON_BIN
       : "opencode")
 // Fixed names: the two halves are equal, but users cannot rename them.
-const BATON_VERSION = "0.4.7"
+const BATON_VERSION = "0.4.8"
 const LEFT_AGENT = "alex"
 const RIGHT_AGENT = "nova"
 
@@ -89,6 +103,7 @@ async function up() {
   const store = makeStore(directory)
   await store.ensure()
   await ensureHome()
+  await autoSyncOnStart(store)
   const password = await ensurePassword()
   await ensureServer(password)
 
@@ -103,6 +118,7 @@ async function up() {
     if (leftAlive && rightAlive) {
       console.log(`paired  left=${existing.left}  right=${existing.right} (existing)`)
       launch(password, existing.left, existing.right, store.root, await configuredModel())
+      await autoSyncOnExit(store)
       return
     }
   }
@@ -117,9 +133,10 @@ async function up() {
   await store.reset()
   console.log(`paired  left=${left}  right=${right}`)
   if (!existsSync(path.join(DATA_DIR, "auth.json"))) {
-    console.log("tip: no provider yet — run `baton auth` to add one, then `baton model` to pick a model")
+    console.log("tip: run `baton login` to connect Lumora & Raw AI, or `baton auth` to add another provider")
   }
   launch(password, left, right, store.root, await configuredModel())
+  await autoSyncOnExit(store)
 }
 
 async function kill() {
@@ -139,9 +156,25 @@ async function kill() {
 
 async function status() {
   const store = makeStore(directory)
-  const [pair, log] = await Promise.all([store.readPair(), store.read()])
+  const slug = workspaceSlug(directory)
+  const [pair, log, lumora, syncState] = await Promise.all([
+    store.readPair(),
+    store.read(),
+    readLumoraSession(BATON_HOME),
+    readSyncState(BATON_HOME, directory, slug),
+  ])
   console.log(`home    ${BATON_HOME}`)
   console.log(`server  ${URL_} ${(await serverUp()) ? "(up)" : "(down)"}`)
+  console.log(
+    lumora
+      ? `lumora  @${lumora.username} (${lumora.siteUrl}, rawai=${lumora.rawAiConfigured ? "ok" : "manual"})`
+      : "lumora  not linked (run `baton login`)",
+  )
+  const conflictCount = Object.keys(syncState.conflicts).length
+  console.log(
+    `sync    ${syncState.slug} · ${Object.keys(syncState.baseHashes).length} tracked · ${conflictCount} conflict(s)` +
+      (syncState.lastSyncAt ? ` · last ${syncState.lastSyncAt}` : ""),
+  )
   if (!pair) {
     console.log("pair    none")
     return
@@ -151,7 +184,151 @@ async function status() {
   for (const m of log.slice(-5)) console.log(`  [${m.seq}] ${m.type} ${m.from} → ${m.to}: ${m.summary}`)
 }
 
+async function lumoraCmd() {
+  const sub = process.argv[3]
+  if (sub === "status") {
+    const s = await readLumoraSession(BATON_HOME)
+    if (!s) {
+      console.log("Not connected to Lumora. Run `baton login`.")
+      return
+    }
+    console.log(`account @${s.username} (${s.userId})`)
+    console.log(`api     ${s.apiUrl}`)
+    console.log(`site    ${s.siteUrl}`)
+    console.log(`rawai   ${s.rawAiConfigured ? `configured (${s.rawAiPrefix || "lmr_"})` : "not configured"}`)
+    return
+  }
+  if (sub === "logout") {
+    await clearLumoraSession(BATON_HOME)
+    console.log("Disconnected Lumora account from baton.")
+    return
+  }
+  if (sub === "rawai") {
+    const s = await readLumoraSession(BATON_HOME)
+    if (!s) {
+      console.error("Not connected to Lumora. Run `baton login` first.")
+      process.exit(1)
+    }
+    const r = await provisionRawAiInBatonHome({
+      token: s.token,
+      apiUrl: s.apiUrl,
+      dataDir: DATA_DIR,
+      configFile: CONFIG_FILE,
+      rawAiProvider: RAW_AI_PROVIDER,
+    })
+    if (!r.ok) {
+      console.error(`baton: ${r.message}`)
+      process.exit(1)
+    }
+    console.log(`baton: Raw AI ready (${r.prefix})`)
+    return
+  }
+  await runLumoraLogin({
+    batonHome: BATON_HOME,
+    dataDir: DATA_DIR,
+    configFile: CONFIG_FILE,
+    rawAiProvider: RAW_AI_PROVIDER,
+    ensureHome,
+    apiUrl: DEFAULT_LUMORA_API,
+    siteUrl: DEFAULT_BATON_SITE,
+  })
+}
+
+async function syncCmd() {
+  const sub = process.argv[3] ?? "sync"
+  const store = makeStore(directory)
+  if (sub === "status" || sub === "conflicts") {
+    const st = await readSyncState(BATON_HOME, directory, workspaceSlug(directory))
+    const conflicts = Object.values(st.conflicts)
+    console.log(`workspace ${st.slug}`)
+    console.log(`lastSync  ${st.lastSyncAt ?? "never"}`)
+    console.log(`tracked   ${Object.keys(st.baseHashes).length} file(s)`)
+    console.log(`conflicts ${conflicts.length}`)
+    for (const c of conflicts) {
+      console.log(`  - ${c.path} -> cloud saved beside at ${c.conflictPath} (${c.reason})`)
+    }
+    return
+  }
+  if (sub === "resolve") {
+    const file = process.argv[4]
+    const choice = process.argv[5] as "keep-pc" | "use-cloud" | "merge" | undefined
+    if (!file || !choice || !["keep-pc", "use-cloud", "merge"].includes(choice)) {
+      console.error("usage: baton sync resolve <file> <keep-pc|use-cloud|merge>")
+      process.exit(1)
+    }
+    const r = await resolveSyncConflict({ batonHome: BATON_HOME, directory, filePath: file, choice })
+    console.log(`resolved ${r.path} (${r.resolved})`)
+    if (choice === "merge") {
+      console.log(`edit ${r.path} to remove conflict markers, then run \`baton sync push\``)
+    }
+    return
+  }
+  if (sub === "pull") {
+    const slugArg = process.argv[4]
+    const r = await syncPullProject({ batonHome: BATON_HOME, directory, slugOverride: slugArg })
+    if (!r.ok) {
+      console.error(`baton: ${r.message}`)
+      process.exit(1)
+    }
+    return
+  }
+  const slugArg = sub === "push" ? process.argv[4] : sub === "sync" ? undefined : sub
+  const [pair, relayLog] = await Promise.all([store.readPair(), store.read()])
+  const r = await syncPushProject({
+    batonHome: BATON_HOME,
+    dataDir: DATA_DIR,
+    directory,
+    pair,
+    relayLog,
+    slugOverride: slugArg,
+  })
+  if (!r.ok) {
+    console.error(`baton: ${r.message}`)
+    process.exit(1)
+  }
+}
+
+async function autoSyncOnStart(store: ReturnType<typeof makeStore>) {
+  if (process.env.BATON_NO_ATTACH || process.env.BATON_NO_AUTO_SYNC) return
+  const lumora = await readLumoraSession(BATON_HOME)
+  if (!lumora) return
+  const res = await syncPullProject({
+    batonHome: BATON_HOME,
+    directory,
+    silentMissing: true,
+    timeoutMs: 4000,
+    quiet: true,
+  }).catch(() => undefined)
+  if (res?.ok && (res.pulled > 0 || res.conflicts.length > 0)) {
+    console.log(`sync    pulled ${res.pulled} cloud update(s), ${res.conflicts.length} conflict(s)`)
+    for (const c of res.conflicts) {
+      console.log(`  CONFLICT ${c.path}: PC kept untouched; cloud saved as ${c.conflictPath}`)
+    }
+  }
+  void store
+}
+
+async function autoSyncOnExit(store: ReturnType<typeof makeStore>) {
+  if (process.env.BATON_NO_ATTACH || process.env.BATON_NO_AUTO_SYNC) return
+  const lumora = await readLumoraSession(BATON_HOME)
+  if (!lumora) return
+  const [pair, relayLog] = await Promise.all([store.readPair(), store.read()])
+  await syncPushProject({
+    batonHome: BATON_HOME,
+    dataDir: DATA_DIR,
+    directory,
+    pair,
+    relayLog,
+    timeoutMs: 6000,
+    quiet: true,
+  }).catch(() => undefined)
+}
+
 async function auth() {
+  if (process.argv[3] === "lumora") {
+    await lumoraCmd()
+    return
+  }
   await ensureHome()
   if (process.argv[3] === "rawai") {
     const key = process.argv[4]
@@ -470,7 +647,9 @@ const powerShellQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function usage() {
-  console.log("usage: baton [up|kill|status|auth|auth rawai <key>|model|models|link|restart|version]")
+  console.log(
+    "usage: baton [up|kill|status|login|lumora|sync|auth|auth rawai <key>|model|models|link|restart|version]",
+  )
   process.exit(1)
 }
 
@@ -478,7 +657,9 @@ function usage() {
 if (command === "version" || command === "--version" || command === "-v") await version()
 else if (command === "kill" || command === "down") await kill()
 else if (command === "status") await status()
-else if (command === "auth" || command === "login") await auth()
+else if (command === "login" || command === "lumora") await lumoraCmd()
+else if (command === "sync") await syncCmd()
+else if (command === "auth") await auth()
 else if (command === "model") await model()
 else if (command === "models") await models()
 else if (command === "link") await link()

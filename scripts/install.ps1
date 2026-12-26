@@ -2,7 +2,7 @@
 # Usage: irm https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
-$version = '0.4.7'
+$version = '0.4.8'
 $asset = "baton-$version-windows-x64.zip"
 $url = "https://github.com/mxgamecoder/baton/releases/download/v$version/$asset"
 $homeDir = Join-Path $env:USERPROFILE '.baton'
@@ -22,6 +22,9 @@ if (-not (Test-Path $package)) { $package = $runtime }
 foreach ($name in @('baton.exe', 'opencode.exe')) {
   Copy-Item (Join-Path $package $name) (Join-Path $binDir $name) -Force
 }
+if (Test-Path (Join-Path $package 'plugin')) {
+  Copy-Item (Join-Path $package 'plugin') $binDir -Recurse -Force
+}
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath -notlike "*$binDir*") {
@@ -32,10 +35,10 @@ if ($userPath -notlike "*$binDir*") {
 
 Write-Host ''
 Write-Host 'Baton installed under Lumora. Next steps:'
-Write-Host '  baton auth                          # add an AI provider'
-Write-Host '  baton auth rawai lmr_YOUR_KEY       # Lumora Raw AI (built-in)'
-Write-Host '  baton model rawai/rawai             # default for Alex & Nova'
+Write-Host '  baton login                         # connect Lumora + auto Raw AI + sync'
+Write-Host '  baton auth                          # add another AI provider'
 Write-Host '  cd your-project; baton              # start Alex + Nova'
+Write-Host '  baton sync                          # sync workspace with baton.lumorapp.app'
 Write-Host '  baton link                          # local / HTTPS URL for phone access'
 Write-Host ''
 Write-Host 'GitHub: https://github.com/mxgamecoder/baton'

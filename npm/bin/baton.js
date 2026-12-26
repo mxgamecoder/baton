@@ -17,13 +17,16 @@ const path = require("node:path")
 
 // The bundle this launcher installs. Bump together with the artifacts on the
 // download host; the npm version can move independently.
-const RUNTIME = "0.4.6"
-const BASE = process.env.BATON_DOWNLOAD_BASE || "https://media.lumorapp.name.ng/baton"
+const RUNTIME = "0.4.8"
+const BASE =
+  process.env.BATON_DOWNLOAD_BASE ||
+  `https://github.com/mxgamecoder/baton/releases/download/v${RUNTIME}`
 
 const PLATFORM = (() => {
   const platform = process.platform === "win32" ? "windows" : process.platform
   if (platform === "windows" && process.arch === "x64") return "windows-x64"
   if (platform === "linux" && process.arch === "x64") return "linux-x64"
+  if (platform === "linux" && process.arch === "arm64") return "linux-arm64"
   return undefined
 })()
 
@@ -31,7 +34,7 @@ async function main() {
   if (!PLATFORM) {
     fail(
       `baton has no build for ${process.platform}-${process.arch} yet.\n` +
-        `Builds exist for: windows-x64, linux-x64.\n` +
+        `Builds exist for: windows-x64, linux-x64, linux-arm64.\n` +
         `You can still download a bundle from ${BASE}/`,
     )
   }
