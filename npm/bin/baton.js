@@ -17,7 +17,7 @@ const path = require("node:path")
 
 // The bundle this launcher installs. Bump together with the artifacts on the
 // download host; the npm version can move independently.
-const RUNTIME = "0.4.9"
+const RUNTIME = "0.4.10"
 const BASE =
   process.env.BATON_DOWNLOAD_BASE ||
   `https://github.com/mxgamecoder/baton/releases/download/v${RUNTIME}`

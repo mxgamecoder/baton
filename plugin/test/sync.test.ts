@@ -79,6 +79,7 @@ describe("baton sync & Raw AI provisioning", () => {
       expect(auth.rawai.key).toBe("lmr_test_secret_1234")
       const cfg = JSON.parse(await readFile(configFile, "utf8"))
       expect(cfg.model).toBe("rawai/rawai")
+      expect(cfg.enabled_providers).toEqual(["rawai"])
       expect(cfg.providers.rawai.settings.baseURL).toBe("https://rawai.lumorapp.app/v1")
 
       // Idempotent second call does not mint another key

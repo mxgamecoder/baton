@@ -4,7 +4,7 @@
 steer it mid-task — or take over. Built on [OpenCode](https://github.com/anomalyco/opencode)
 (MIT); baton is a thin layer on top of its agents, tools, sessions and TUI.
 
-> Status: **0.4.9**. One binary, no tmux. Includes browser `baton login` (Lumora + auto Raw AI) and `baton sync` (two-way cloud sync with `baton.lumorapp.app`).
+> Status: **0.4.10**. One binary, no tmux. Includes browser `baton login` (Lumora + auto Raw AI) and `baton sync` (two-way cloud sync with `baton.lumorapp.app`).
 
 ## The pair
 
@@ -52,9 +52,9 @@ Baton keeps its own world under `~/.baton` and never reads your OpenCode config,
 keys, sessions or theme.
 
 ```sh
-baton auth                        # add a provider (stored under ~/.baton)
-baton models                      # what you have
-baton model <provider/model>      # default for both halves, then relaunch
+baton login                       # connect Lumora + auto Raw AI
+baton models                      # Lumora Raw AI models (rawai/rawai)
+baton model rawai/rawai           # default for both halves
 ```
 
 ### Raw AI (Lumora)

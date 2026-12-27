@@ -10,7 +10,7 @@ layer on top of OpenCode's agents, tools, sessions and TUI: one binary, no tmux.
 npm i -g @lumorapp/baton
 ```
 
-> **Status: 0.4.9.** Supports Linux x64, Linux arm64 (including Termux), and Windows x64, with browser Lumora login, auto Raw AI setup, and two-way cloud workspace sync (`baton.lumorapp.app`).
+> **Status: 0.4.10.** Supports Linux x64, Linux arm64 (including Termux), and Windows x64, with browser Lumora login, Lumora Raw AI (`rawai/rawai`) built in, and two-way cloud workspace sync (`baton.lumorapp.app`).
 
 ## What it is
 

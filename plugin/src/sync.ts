@@ -324,6 +324,7 @@ export async function provisionRawAiInBatonHome(opts: {
   dataDir: string
   configFile: string
   rawAiProvider: Record<string, unknown>
+  presetSecret?: string
   fetchImpl?: typeof fetch
 }): Promise<{ ok: boolean; prefix?: string; alreadyConfigured?: boolean; message?: string }> {
   const authFile = path.join(opts.dataDir, "auth.json")
@@ -335,6 +336,13 @@ export async function provisionRawAiInBatonHome(opts: {
     return { ok: true, alreadyConfigured: true, prefix: currentKey.slice(0, 10) + "..." }
   }
 
+  if (typeof opts.presetSecret === "string" && opts.presetSecret.startsWith("lmr_")) {
+    existingAuth.rawai = { type: "api", key: opts.presetSecret }
+    await writeFile(authFile, `${JSON.stringify(existingAuth, null, 2)}\n`, { mode: 0o600 })
+    await ensureRawAiProviderInConfig(opts.configFile, opts.rawAiProvider)
+    return { ok: true, prefix: opts.presetSecret.slice(0, 10) + "..." }
+  }
+
   const label = `baton-${os.hostname().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "cli"}`
   const r = await httpJson(
     `${opts.apiUrl}/api/rawai/keys`,
@@ -342,7 +350,7 @@ export async function provisionRawAiInBatonHome(opts: {
       method: "POST",
       headers: { Authorization: `Bearer ${opts.token}` },
       body: { name: label },
-      timeoutMs: 15000,
+      timeoutMs: 30000,
     },
     opts.fetchImpl,
   )
@@ -369,10 +377,11 @@ async function ensureRawAiProviderInConfig(configFile: string, rawAiProvider: Re
   } catch {
     return
   }
-  const providers = config.providers && typeof config.providers === "object" ? config.providers : {}
-  if (!providers.rawai) providers.rawai = rawAiProvider
-  config.providers = providers
-  if (!config.model) config.model = "rawai/rawai"
+  config.enabled_providers = ["rawai"]
+  config.providers = { rawai: rawAiProvider }
+  if (typeof config.model !== "string" || !config.model.startsWith("rawai/")) {
+    config.model = "rawai/rawai"
+  }
   await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`)
 }
 
@@ -465,7 +474,7 @@ export async function runLumoraBrowserLogin(opts: {
 
   const deadline = Date.now() + (opts.timeoutMs ?? 5 * 60 * 1000)
   const interval = opts.pollIntervalMs ?? 1500
-  let approved: { token: string; userId: string; username: string; email?: string } | null = null
+  let approved: { token: string; userId: string; username: string; email?: string; rawAiSecret?: string } | null = null
 
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, interval))
@@ -488,6 +497,7 @@ export async function runLumoraBrowserLogin(opts: {
         userId: String(pollRes.data.userId || ""),
         username: String(pollRes.data.username || "user"),
         email: pollRes.data.email ? String(pollRes.data.email) : undefined,
+        rawAiSecret: typeof pollRes.data.rawAiSecret === "string" ? pollRes.data.rawAiSecret : undefined,
       }
       break
     }
@@ -501,6 +511,7 @@ export async function runLumoraBrowserLogin(opts: {
     dataDir: opts.dataDir,
     configFile: opts.configFile,
     rawAiProvider: opts.rawAiProvider,
+    presetSecret: approved.rawAiSecret,
     fetchImpl: opts.fetchImpl,
   })
 

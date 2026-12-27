@@ -92,7 +92,7 @@ const OPENCODE =
       ? BATON_BIN
       : "opencode")
 // Fixed names: the two halves are equal, but users cannot rename them.
-const BATON_VERSION = "0.4.9"
+const BATON_VERSION = "0.4.10"
 const LEFT_AGENT = "alex"
 const RIGHT_AGENT = "nova"
 
@@ -141,7 +141,7 @@ async function up() {
   await store.reset()
   console.log(`paired  left=${left}  right=${right}`)
   if (!existsSync(path.join(DATA_DIR, "auth.json"))) {
-    console.log("tip: run `baton login` to connect Lumora & Raw AI, or `baton auth` to add another provider")
+    console.log("tip: run `baton login` to connect Lumora & Raw AI (rawai/rawai)")
   }
   launch(password, left, right, store.root, await configuredModel())
   await autoSyncOnExit(store)
@@ -301,6 +301,7 @@ async function autoSyncOnStart(store: ReturnType<typeof makeStore>) {
   if (process.env.BATON_NO_ATTACH || process.env.BATON_NO_AUTO_SYNC) return
   const lumora = await readLumoraSession(BATON_HOME)
   if (!lumora) return
+  await autoEnsureRawAiKey()
   const res = await syncPullProject({
     batonHome: BATON_HOME,
     directory,
@@ -333,6 +334,29 @@ async function autoSyncOnExit(store: ReturnType<typeof makeStore>) {
   }).catch(() => undefined)
 }
 
+async function autoEnsureRawAiKey() {
+  const lumora = await readLumoraSession(BATON_HOME)
+  if (!lumora) return
+  const authFile = path.join(DATA_DIR, "auth.json")
+  const existing = await readFile(authFile, "utf8").catch(() => undefined)
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing) as Record<string, any>
+      if (typeof parsed?.rawai?.key === "string" && parsed.rawai.key.startsWith("lmr_")) return
+    } catch {}
+  }
+  const r = await provisionRawAiInBatonHome({
+    token: lumora.token,
+    apiUrl: lumora.apiUrl,
+    dataDir: DATA_DIR,
+    configFile: CONFIG_FILE,
+    rawAiProvider: RAW_AI_PROVIDER,
+  }).catch(() => undefined)
+  if (r && !r.ok && /revoked|expired|unauthorized/i.test(String(r.message || ""))) {
+    console.log("baton: your saved Lumora session was revoked — run `baton login` to reconnect Raw AI.")
+  }
+}
+
 async function auth() {
   if (process.argv[3] === "lumora") {
     await lumoraCmd()
@@ -341,9 +365,9 @@ async function auth() {
   await ensureHome()
   if (process.argv[3] === "rawai") {
     const key = process.argv[4]
-    if (!key) {
+    if (!key || !key.startsWith("lmr_")) {
       console.log("usage: baton auth rawai <lmr_...>")
-      console.log("or set RAWAI_API_KEY in your environment before launching baton")
+      console.log("or run `baton login` to connect Lumora and auto-provision a Raw AI key")
       process.exit(1)
     }
     const authFile = path.join(DATA_DIR, "auth.json")
@@ -352,34 +376,36 @@ async function auth() {
     auth.rawai = { type: "api", key }
     await writeFile(authFile, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 })
     console.log("Raw AI (Lumora) key saved in baton's own auth.json")
-    console.log("next: `baton model rawai/rawai`, then relaunch the pair")
+    console.log("next: run `baton` to start Alex + Nova with rawai/rawai")
     return
   }
-  console.log(`configuring providers for baton (${CONFIG_DIR}) — not your opencode`)
-  const result = spawnSync(OPENCODE, ["auth", "login"], {
-    stdio: "inherit",
-    env: { ...process.env, ...batonEnv },
-  })
-  console.log("")
-  console.log("next: `baton models` to see what you have, then `baton model <provider/model>` to pick one")
-  process.exit(result.status ?? 1)
+  console.log("baton uses Lumora Raw AI models only (`rawai/rawai`).")
+  console.log("  baton login                 # connect Lumora + auto-provision Raw AI (recommended)")
+  console.log("  baton auth rawai <lmr_...>  # set an existing Raw AI key manually")
+  process.exit(0)
 }
 
-/** Show or set the model baton uses. Every user picks their own provider/model. */
+/** Show or set the Lumora Raw AI model baton uses. */
 async function model() {
   await ensureHome()
   const raw = await readFile(CONFIG_FILE, "utf8").catch(() => "{}")
   const config = parseConfig(raw, CONFIG_FILE) ?? {}
   const wanted = process.argv[3]
   if (!wanted) {
-    console.log(`model   ${typeof config.model === "string" ? config.model : "(opencode default)"}`)
+    console.log(`model   ${typeof config.model === "string" && config.model.startsWith("rawai/") ? config.model : "rawai/rawai"}`)
     console.log(`config  ${CONFIG_FILE}`)
     console.log("")
+    console.log("only Lumora models (rawai/*) are enabled in baton.")
     console.log("list models:  baton models")
-    console.log("set a model:  baton model <provider/model>")
+    console.log("set a model:  baton model rawai/rawai")
     return
   }
+  if (!wanted.startsWith("rawai/")) {
+    console.error(`baton: only Lumora Raw AI models are allowed (got "${wanted}", use "rawai/rawai").`)
+    process.exit(1)
+  }
   config.model = wanted
+  config.enabled_providers = ["rawai"]
   await writeFile(CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`)
   await ensureHome()
   console.log(`baton will use ${wanted}`)
@@ -433,9 +459,13 @@ async function ensureHome() {
   const config = existing === undefined ? {} : parseConfig(existing, CONFIG_FILE)
   if (config === undefined) return
   const plugins = Array.isArray(config.plugins) ? config.plugins : []
-  // Exactly one baton plugin: drop stale checkouts of the same package, keep everything else.
+  // Exactly one baton plugin: drop stale versioned runtime/checkout paths, keep everything else.
   const kept = plugins.filter((entry) => !isStaleBatonEntry(entry))
-  const next = kept.includes(PLUGIN_DIR) ? kept : [...kept, PLUGIN_DIR]
+  const next = Array.from(new Set(kept.includes(PLUGIN_DIR) ? kept : [...kept, PLUGIN_DIR]))
+  const currentEnabled = Array.isArray(config.enabled_providers) ? config.enabled_providers : []
+  const needsProviderLock = currentEnabled.length !== 1 || currentEnabled[0] !== "rawai"
+  const currentModel = typeof config.model === "string" ? config.model : ""
+  const needsModelLock = !currentModel.startsWith("rawai/")
   const providers =
     config.providers && typeof config.providers === "object" && !Array.isArray(config.providers)
       ? (config.providers as Record<string, unknown>)
@@ -447,9 +477,13 @@ async function ensureHome() {
     config.$schema === undefined ||
     next.length !== plugins.length ||
     !plugins.includes(PLUGIN_DIR) ||
+    needsProviderLock ||
+    needsModelLock ||
     needsRawAI
   config.plugins = next
-  if (needsRawAI) config.providers = { ...providers, rawai: RAW_AI_PROVIDER }
+  config.enabled_providers = ["rawai"]
+  config.providers = { rawai: RAW_AI_PROVIDER }
+  if (needsModelLock) config.model = "rawai/rawai"
   // Never check opencode's updater: baton is its own build, not an opencode install.
   config.autoupdate = false
   if (config.$schema === undefined) config.$schema = "https://opencode.ai/config.json"
@@ -464,11 +498,16 @@ async function ensureHome() {
   }
 }
 
-/** Any other checkout of the baton plugin package — baton must load exactly one. */
+/** Any other version or checkout of the baton plugin package — baton must load exactly one. */
 function isStaleBatonEntry(entry: unknown): boolean {
   if (typeof entry !== "string" || entry === PLUGIN_DIR) return false
   const clean = entry.replace(/\\/g, "/").replace(/\/+$/, "")
-  return clean.endsWith("/plugins/baton") || clean.endsWith("/baton/plugin")
+  return (
+    clean.endsWith("/plugins/baton") ||
+    clean.endsWith("/baton/plugin") ||
+    /\/\.baton\/(?:runtime|bin)\/.*\/plugin$/i.test(clean) ||
+    /\/baton-[^/]+\/plugin$/i.test(clean)
+  )
 }
 
 function parseConfig(raw: string, file: string): Record<string, unknown> | undefined {
@@ -569,11 +608,11 @@ async function restart() {
   console.log("baton server restarted")
 }
 
-async function configuredModel(): Promise<string | undefined> {
+async function configuredModel(): Promise<string> {
   const raw = await readFile(CONFIG_FILE, "utf8").catch(() => undefined)
-  if (raw === undefined) return undefined
+  if (raw === undefined) return "rawai/rawai"
   const config = parseConfig(raw, CONFIG_FILE)
-  return typeof config?.model === "string" ? config.model : undefined
+  return typeof config?.model === "string" && config.model.startsWith("rawai/") ? config.model : "rawai/rawai"
 }
 
 async function sessionExists(password: string, sessionID: string): Promise<boolean> {

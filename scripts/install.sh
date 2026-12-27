@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.sh | sh
 set -eu
 
-version=0.4.9
+version=0.4.10
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
 case "$arch" in
