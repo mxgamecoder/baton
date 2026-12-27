@@ -1,6 +1,6 @@
 {
   "name": "@lumorapp/baton",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Two equal coding agents in one terminal — Alex and Nova. Connects to Lumora Raw AI and syncs workspaces with baton.lumorapp.app.",
   "homepage": "https://baton.lumorapp.app",
   "bugs": {

@@ -2,7 +2,7 @@
 
 **Two equal coding agents in one terminal** — **Alex** and **Nova** work side by side, review and steer each other live, connect directly to **Lumora Raw AI**, and sync your workspaces with [baton.lumorapp.app](https://baton.lumorapp.app).
 
-This npm package is a **thin launcher**. On first run it downloads the standalone Baton bundle (`v0.4.8`) from [GitHub Releases](https://github.com/mxgamecoder/baton/releases/tag/v0.4.8), caches it under `~/.baton/runtime/0.4.8/`, and runs the native binary. No Bun, tmux, or separate OpenCode install required.
+This npm package is a **thin launcher**. On first run it downloads the standalone Baton bundle (`v0.4.9`) from [GitHub Releases](https://github.com/mxgamecoder/baton/releases/tag/v0.4.9), caches it under `~/.baton/runtime/0.4.9/`, and runs the native binary. No Bun, tmux, or separate OpenCode install required.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ cd your-project && baton # start Alex + Nova (auto-syncs with baton.lumorapp.app
 ## Key commands
 
 - `baton` — launch the **Alex | Nova** split terminal (auto-pulls cloud edits on start and pushes changes on exit when logged in)
-- `baton login` / `baton lumora` — sign in with your Lumora account and auto-provision a Raw AI key (`rawai/rawai`)
+- `baton login` / `baton lumora` — opens `baton.lumorapp.app` in your browser to link your Lumora account and auto-provision a Raw AI key (`rawai/rawai`; use `--manual` for terminal prompt)
 - `baton sync` — two-way sync workspace files, relay notes, and Alex/Nova sessions with `baton.lumorapp.app`
 - `baton sync resolve <file> <keep-pc|use-cloud|merge>` — safely resolve conflicts without overwriting PC files (`<name>.cloud-conflict.<ext>`)
 - `baton link` — print local + `trycloudflare.com` HTTPS URL for phone/browser access
@@ -33,6 +33,6 @@ cd your-project && baton # start Alex + Nova (auto-syncs with baton.lumorapp.app
 ## Manual download
 
 Release bundles (`.zip` + `.sha256`) are published at
-[github.com/mxgamecoder/baton/releases/tag/v0.4.8](https://github.com/mxgamecoder/baton/releases/tag/v0.4.8).
+[github.com/mxgamecoder/baton/releases/tag/v0.4.9](https://github.com/mxgamecoder/baton/releases/tag/v0.4.9).
 
 Source, docs & cloud workbench: [github.com/mxgamecoder/baton](https://github.com/mxgamecoder/baton) · [baton.lumorapp.app](https://baton.lumorapp.app)

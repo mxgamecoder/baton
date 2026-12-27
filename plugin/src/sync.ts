@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
@@ -190,6 +191,29 @@ export async function readLumoraSession(batonHome: string): Promise<LumoraSessio
 export async function writeLumoraSession(batonHome: string, session: LumoraSession) {
   await mkdir(batonHome, { recursive: true })
   await writeFile(lumoraSessionFile(batonHome), `${JSON.stringify(session, null, 2)}\n`, { mode: 0o600 })
+  await rm(path.join(batonHome, "lumora-skip"), { force: true }).catch(() => undefined)
+}
+
+export function openBrowserUrl(url: string): boolean {
+  try {
+    if (process.platform === "win32") {
+      spawn(
+        "powershell.exe",
+        ["-NoProfile", "-WindowStyle", "Hidden", "-Command", `Start-Process '${url.replace(/'/g, "''")}'`],
+        { detached: true, stdio: "ignore", windowsHide: true },
+      ).unref()
+      return true
+    }
+    if (process.platform === "darwin") {
+      spawn("open", [url], { detached: true, stdio: "ignore" }).unref()
+      return true
+    }
+    const cmd = process.env.PREFIX?.includes("com.termux") ? "termux-open-url" : "xdg-open"
+    spawn(cmd, [url], { detached: true, stdio: "ignore" }).unref()
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function clearLumoraSession(batonHome: string) {
@@ -397,6 +421,151 @@ async function applyConflictEntry(
   }
 }
 
+export async function runLumoraBrowserLogin(opts: {
+  batonHome: string
+  dataDir: string
+  configFile: string
+  rawAiProvider: Record<string, unknown>
+  ensureHome: () => Promise<void>
+  apiUrl?: string
+  siteUrl?: string
+  openBrowser?: (url: string) => boolean
+  fetchImpl?: typeof fetch
+  pollIntervalMs?: number
+  timeoutMs?: number
+}): Promise<LumoraSession> {
+  await opts.ensureHome()
+  const apiUrl = (opts.apiUrl || DEFAULT_LUMORA_API).replace(/\/+$/, "")
+  const siteUrl = (opts.siteUrl || DEFAULT_BATON_SITE).replace(/\/+$/, "")
+  const existing = await readLumoraSession(opts.batonHome)
+  const deviceId = existing?.deviceId || `baton-cli-${os.hostname().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "pc"}`
+  const deviceName = os.hostname() || process.platform
+
+  const startRes = await httpJson(
+    `${siteUrl}/api/cli-auth/start`,
+    { method: "POST", body: { deviceName }, timeoutMs: 15000 },
+    opts.fetchImpl,
+  )
+  if (!startRes.ok || !startRes.data?.id || !startRes.data?.pollSecret) {
+    throw new Error(String(startRes.data?.message || `Could not start browser login (${startRes.status})`))
+  }
+
+  const verifyUrl = String(
+    startRes.data.verifyUrl ||
+      `${siteUrl}/?cli=${encodeURIComponent(String(startRes.data.id))}&code=${encodeURIComponent(String(startRes.data.code))}`,
+  )
+  const code = String(startRes.data.code || "")
+  const opened = (opts.openBrowser ?? openBrowserUrl)(verifyUrl)
+
+  console.log("")
+  console.log(`baton: ${opened ? "opening your browser to connect Lumora..." : "open this URL in your browser to connect Lumora:"}`)
+  console.log(`  URL:  ${verifyUrl}`)
+  if (code) console.log(`  Code: ${code}`)
+  console.log('Sign in (if needed) and click "Authorize Baton CLI". Waiting for approval...')
+
+  const deadline = Date.now() + (opts.timeoutMs ?? 5 * 60 * 1000)
+  const interval = opts.pollIntervalMs ?? 1500
+  let approved: { token: string; userId: string; username: string; email?: string } | null = null
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, interval))
+    const pollRes = await httpJson(
+      `${siteUrl}/api/cli-auth/poll`,
+      {
+        method: "POST",
+        body: { id: startRes.data.id, pollSecret: startRes.data.pollSecret },
+        timeoutMs: 15000,
+      },
+      opts.fetchImpl,
+    ).catch(() => ({ ok: false, status: 0, data: {} as Record<string, any> }))
+
+    if (pollRes.status === 410 || pollRes.data?.status === "expired") {
+      throw new Error("Login session expired. Run `baton login` again.")
+    }
+    if (pollRes.ok && pollRes.data?.status === "approved" && pollRes.data?.token) {
+      approved = {
+        token: String(pollRes.data.token),
+        userId: String(pollRes.data.userId || ""),
+        username: String(pollRes.data.username || "user"),
+        email: pollRes.data.email ? String(pollRes.data.email) : undefined,
+      }
+      break
+    }
+  }
+
+  if (!approved) throw new Error("Timed out waiting for browser authorization.")
+
+  const rawAi = await provisionRawAiInBatonHome({
+    token: approved.token,
+    apiUrl,
+    dataDir: opts.dataDir,
+    configFile: opts.configFile,
+    rawAiProvider: opts.rawAiProvider,
+    fetchImpl: opts.fetchImpl,
+  })
+
+  const session: LumoraSession = {
+    token: approved.token,
+    userId: approved.userId,
+    username: approved.username,
+    email: approved.email,
+    deviceId,
+    apiUrl,
+    siteUrl,
+    rawAiConfigured: rawAi.ok,
+    rawAiPrefix: rawAi.prefix,
+    savedAt: new Date().toISOString(),
+  }
+  await writeLumoraSession(opts.batonHome, session)
+
+  console.log(`baton: connected Lumora account @${session.username}`)
+  if (rawAi.ok) {
+    console.log(`baton: Raw AI auto-configured (${rawAi.prefix})`)
+  } else {
+    console.log(`baton: note — could not auto-create Raw AI key (${rawAi.message})`)
+    console.log("baton: attach one with: baton auth rawai lmr_YOUR_KEY")
+  }
+  console.log(`baton: cloud sync ready with ${siteUrl}`)
+  return session
+}
+
+export async function ensureConnectedOrPrompt(opts: {
+  batonHome: string
+  dataDir: string
+  configFile: string
+  rawAiProvider: Record<string, unknown>
+  ensureHome: () => Promise<void>
+}): Promise<boolean> {
+  if (process.env.BATON_NO_ATTACH || process.env.BATON_SKIP_LUMORA) return false
+  const existing = await readLumoraSession(opts.batonHome)
+  if (existing) return true
+  const skipFile = path.join(opts.batonHome, "lumora-skip")
+  if (existsSync(skipFile)) return false
+  if (!process.stdin.isTTY) return false
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  let answer = ""
+  try {
+    console.log("baton: no Lumora account connected yet (enables Raw AI + cloud sync with baton.lumorapp.app).")
+    answer = (await rl.question("Open browser to connect your Lumora account now? [Y/n] ")).trim().toLowerCase()
+  } finally {
+    rl.close()
+  }
+  if (answer === "n" || answer === "no" || answer === "s" || answer === "skip") {
+    await mkdir(opts.batonHome, { recursive: true })
+    await writeFile(skipFile, `${new Date().toISOString()}\n`).catch(() => undefined)
+    console.log("baton: skipped — run `baton login` anytime to connect Lumora.")
+    return false
+  }
+  try {
+    await runLumoraBrowserLogin(opts)
+    return true
+  } catch (err: any) {
+    console.warn(`baton: browser login skipped (${err?.message || err}) — run \`baton login\` anytime.`)
+    return false
+  }
+}
+
 export async function runLumoraLogin(opts: {
   batonHome: string
   dataDir: string
@@ -405,7 +574,12 @@ export async function runLumoraLogin(opts: {
   ensureHome: () => Promise<void>
   apiUrl?: string
   siteUrl?: string
+  manual?: boolean
 }) {
+  if (!opts.manual) {
+    await runLumoraBrowserLogin(opts)
+    return
+  }
   await opts.ensureHome()
   const apiUrl = (opts.apiUrl || DEFAULT_LUMORA_API).replace(/\/+$/, "")
   const siteUrl = (opts.siteUrl || DEFAULT_BATON_SITE).replace(/\/+$/, "")

@@ -4,7 +4,7 @@
 steer it mid-task — or take over. Built on [OpenCode](https://github.com/anomalyco/opencode)
 (MIT); baton is a thin layer on top of its agents, tools, sessions and TUI.
 
-> Status: **0.4.8**. One binary, no tmux. Includes `baton login` (Lumora + auto Raw AI) and `baton sync` (two-way cloud sync with `baton.lumorapp.app`).
+> Status: **0.4.9**. One binary, no tmux. Includes browser `baton login` (Lumora + auto Raw AI) and `baton sync` (two-way cloud sync with `baton.lumorapp.app`).
 
 ## The pair
 
@@ -127,7 +127,7 @@ baton status      # home, server, lumora/sync state, pair, recent messages
 baton link        # local + HTTPS tunnel URL for phone / browser access
 baton restart     # restart baton's own server
 baton kill        # stop the pair and delete its sessions
-baton --version   # baton 0.4.8 (baton v2.0.28)
+baton --version   # baton 0.4.9 (baton v2.0.28)
 ```
 
 A project that already has a pair keeps it. A pair from an older build (different

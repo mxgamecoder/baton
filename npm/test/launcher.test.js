@@ -9,9 +9,9 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const AdmZip = require('adm-zip');
 
-test('npm launcher points to GitHub Releases v0.4.8 and supports linux-arm64', () => {
+test('npm launcher points to GitHub Releases v0.4.9 and supports linux-arm64', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'bin', 'baton.js'), 'utf8');
-  assert.match(src, /const RUNTIME = "0\.4\.8"/);
+  assert.match(src, /const RUNTIME = "0\.4\.9"/);
   assert.match(src, /github\.com\/mxgamecoder\/baton\/releases\/download\/v\$\{RUNTIME\}/);
   assert.match(src, /arch === "arm64".*return "linux-arm64"/);
   assert.doesNotMatch(src, /media\.lumorapp\.name\.ng/);
@@ -20,7 +20,7 @@ test('npm launcher points to GitHub Releases v0.4.8 and supports linux-arm64', (
 test('npm launcher downloads, checksum-verifies, and executes runtime binary from BATON_DOWNLOAD_BASE', async () => {
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   const runtimeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'baton-npm-test-'));
-  const bundleDir = 'baton-0.4.8-windows-x64';
+  const bundleDir = 'baton-0.4.9-windows-x64';
   const nodeExe = fs.readFileSync(process.execPath);
   // Build a tiny .cmd/.bat? spawn() launches baton.exe; copy a minimal Node/batch? We can spawn real compiled or check download attempt + zip extraction.
   // Actually Node's own binary? Better: create an executable stub or verify download + sha256 extraction error cleanly OR copy a tiny PE? We have C:\Users\mxgamecoder\.baton\bin\baton.exe on this machine ONLY if already built, or test checksum verification failure clearly.
@@ -58,7 +58,7 @@ test('npm launcher downloads, checksum-verifies, and executes runtime binary fro
       child.on('close', (status) => resolve({ status, stderr }));
     });
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /downloading baton-0\.4\.8-windows-x64/);
+    assert.match(r.stderr, /downloading baton-0\.4\.9-windows-x64/);
     assert.match(r.stderr, /checksum mismatch/);
   } finally {
     server.closeAllConnections?.();

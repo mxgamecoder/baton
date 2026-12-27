@@ -8,6 +8,7 @@ import {
   conflictCopyPath,
   provisionRawAiInBatonHome,
   resolveSyncConflict,
+  runLumoraBrowserLogin,
   sha256Hex,
   shouldIgnoreRelPath,
   syncPullProject,
@@ -240,6 +241,77 @@ describe("baton sync & Raw AI provisioning", () => {
 
       // 6. Clean pull updates unmodified file from cloud
       await syncPullProject({ batonHome: home, directory: proj, quiet: true, fetchImpl: mockFetch })
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("links Lumora via browser auth flow and auto-provisions Raw AI", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "baton-browser-auth-"))
+    let openedUrl = ""
+    let pollCount = 0
+    try {
+      const session = await runLumoraBrowserLogin({
+        batonHome: tmp,
+        dataDir: path.join(tmp, "xdg", "data", "opencode"),
+        configFile: path.join(tmp, "xdg", "config", "opencode", "opencode.json"),
+        rawAiProvider: { name: "Lumora Raw AI" },
+        ensureHome: async () => undefined,
+        apiUrl: "https://api.example.test",
+        siteUrl: "https://baton.example.test",
+        pollIntervalMs: 10,
+        openBrowser: (u) => {
+          openedUrl = u
+          return true
+        },
+        fetchImpl: async (input) => {
+          const url = String(input)
+          if (url.endsWith("/api/cli-auth/start")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                id: "cli_123",
+                code: "ABCD-1234",
+                pollSecret: "sec_1",
+                verifyUrl: "https://baton.example.test/?cli=cli_123&code=ABCD-1234",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            )
+          }
+          if (url.endsWith("/api/cli-auth/poll")) {
+            pollCount++
+            if (pollCount < 2) {
+              return new Response(JSON.stringify({ ok: true, status: "pending" }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              })
+            }
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                status: "approved",
+                token: "jwt_browser_99",
+                userId: "u_99",
+                username: "mxgamecoder",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            )
+          }
+          if (url.endsWith("/api/rawai/keys")) {
+            return new Response(JSON.stringify({ ok: true, secret: "lmr_browser_1234" }), {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            })
+          }
+          return new Response("{}", { status: 404 })
+        },
+      })
+      expect(openedUrl).toBe("https://baton.example.test/?cli=cli_123&code=ABCD-1234")
+      expect(pollCount).toBe(2)
+      expect(session.username).toBe("mxgamecoder")
+      expect(session.rawAiConfigured).toBe(true)
+      const saved = JSON.parse(await readFile(path.join(tmp, "lumora.json"), "utf8"))
+      expect(saved.token).toBe("jwt_browser_99")
     } finally {
       await rm(tmp, { recursive: true, force: true })
     }

@@ -2,7 +2,7 @@
 # Usage: irm https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
-$version = '0.4.8'
+$version = '0.4.9'
 $asset = "baton-$version-windows-x64.zip"
 $url = "https://github.com/mxgamecoder/baton/releases/download/v$version/$asset"
 $homeDir = Join-Path $env:USERPROFILE '.baton'

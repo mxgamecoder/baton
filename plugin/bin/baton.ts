@@ -11,6 +11,7 @@ import {
   clearLumoraSession,
   DEFAULT_BATON_SITE,
   DEFAULT_LUMORA_API,
+  ensureConnectedOrPrompt,
   provisionRawAiInBatonHome,
   readLumoraSession,
   readSyncState,
@@ -91,7 +92,7 @@ const OPENCODE =
       ? BATON_BIN
       : "opencode")
 // Fixed names: the two halves are equal, but users cannot rename them.
-const BATON_VERSION = "0.4.8"
+const BATON_VERSION = "0.4.9"
 const LEFT_AGENT = "alex"
 const RIGHT_AGENT = "nova"
 
@@ -103,6 +104,13 @@ async function up() {
   const store = makeStore(directory)
   await store.ensure()
   await ensureHome()
+  await ensureConnectedOrPrompt({
+    batonHome: BATON_HOME,
+    dataDir: DATA_DIR,
+    configFile: CONFIG_FILE,
+    rawAiProvider: RAW_AI_PROVIDER,
+    ensureHome,
+  })
   await autoSyncOnStart(store)
   const password = await ensurePassword()
   await ensureServer(password)
@@ -231,6 +239,7 @@ async function lumoraCmd() {
     ensureHome,
     apiUrl: DEFAULT_LUMORA_API,
     siteUrl: DEFAULT_BATON_SITE,
+    manual: process.argv.includes("--manual") || process.argv.includes("-m"),
   })
 }
 
