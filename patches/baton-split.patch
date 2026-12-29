@@ -1,17 +1,23 @@
 diff --git a/packages/cli/src/commands/commands.ts b/packages/cli/src/commands/commands.ts
-index ba3454b..c27d38f 100644
+index ba3454b6b9..d69ef41e10 100644
 --- a/packages/cli/src/commands/commands.ts
 +++ b/packages/cli/src/commands/commands.ts
-@@ -36,7 +36,7 @@ const PermissionParams = {
+@@ -36,12 +36,12 @@ const PermissionParams = {
  }
  
  const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME : "opencode", {
 -  description: "OpenCode command line interface",
-+  description: "baton — pass work between two OpenCode agents",
++  description: "baton — pass work between Alex and Nova",
    params: {
      ...ServerParams,
      ...PermissionParams,
-@@ -55,6 +55,22 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
+     directory: Argument.String("directory").pipe(
+-      Argument.withDescription("Directory to start OpenCode in"),
++      Argument.withDescription("Directory to start baton in"),
+       Argument.optional,
+     ),
+     continue: Flag.Boolean("continue").pipe(
+@@ -55,10 +55,26 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
        Flag.optional,
      ),
      prompt: Flag.String("prompt").pipe(Flag.withDescription("Prompt to use"), Flag.optional),
@@ -34,11 +40,89 @@ index ba3454b..c27d38f 100644
    },
    commands: [
      Spec.make("upgrade", {
+-      description: "Upgrade OpenCode to the latest or a specific version",
++      description: "Upgrade baton to the latest or a specific version",
+       aliases: ["update"],
+       params: {
+         target: Argument.String("target").pipe(
+@@ -73,7 +89,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
+       },
+     }),
+     Spec.make("uninstall", {
+-      description: "Uninstall OpenCode, keeping session data, configuration, and state",
++      description: "Uninstall baton, keeping session data, configuration, and state",
+       params: {
+         dryRun: Flag.Boolean("dry-run").pipe(
+           Flag.withDescription("Show what would be removed without removing"),
+@@ -374,7 +390,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
+       },
+     }),
+     Spec.make("run", {
+-      description: "Run OpenCode with a message",
++      description: "Run baton with a message",
+       params: {
+         ...ServerParams,
+         message: Argument.String("message").pipe(
+diff --git a/packages/cli/src/commands/handlers/auth/login.ts b/packages/cli/src/commands/handlers/auth/login.ts
+index fcc3c19b78..72013b2815 100644
+--- a/packages/cli/src/commands/handlers/auth/login.ts
++++ b/packages/cli/src/commands/handlers/auth/login.ts
+@@ -18,12 +18,13 @@ import {
+ } from "./shared"
+ 
+ const integrationPriority = new Map([
+-  ["opencode-go", 0],
+-  ["opencode", 1],
+-  ["openai", 2],
+-  ["github-copilot", 3],
+-  ["anthropic", 4],
+-  ["google", 5],
++  ["rawai", 0],
++  ["opencode-go", 1],
++  ["opencode", 2],
++  ["openai", 3],
++  ["github-copilot", 4],
++  ["anthropic", 5],
++  ["google", 6],
+ ])
+ 
+ export default Runtime.handler(
+@@ -80,8 +81,9 @@ const findIntegration = Effect.fn("cli.auth.login.integration")(function* (clien
+ })
+ 
+ export function loginChoices(integrations: IntegrationInfo[]): IntegrationChoice[] {
++  const batonOnly = process.env.OPENCODE_CLIENT === "baton"
+   return integrations
+-    .filter((integration) => connectMethods(integration).length > 0)
++    .filter((integration) => (!batonOnly || integration.id === "rawai") && connectMethods(integration).length > 0)
+     .toSorted(
+       (a, b) =>
+         Number(b.metadata?.source === "mcp") - Number(a.metadata?.source === "mcp") ||
 diff --git a/packages/cli/src/commands/handlers/default.ts b/packages/cli/src/commands/handlers/default.ts
-index cbf9d43..57b1823 100644
+index cbf9d43b59..00ebc787c3 100644
 --- a/packages/cli/src/commands/handlers/default.ts
 +++ b/packages/cli/src/commands/handlers/default.ts
-@@ -114,6 +114,10 @@ export default Runtime.handler(Commands, (input) =>
+@@ -15,6 +15,10 @@ import { Service } from "@opencode/client/effect/service"
+ import { OpenCode } from "@opencode/client/promise"
+ import { findSession } from "../../session-target"
+ import { errorMessage } from "../../util/error"
++import fsSync from "node:fs"
++import os from "node:os"
++import path from "node:path"
++import { spawnSync } from "node:child_process"
+ 
+ export default Runtime.handler(Commands, (input) =>
+   Effect.gen(function* () {
+@@ -47,7 +51,7 @@ export default Runtime.handler(Commands, (input) =>
+       },
+     }).pipe(
+       Effect.tapError(() =>
+-        Effect.promise(() => preflight.fail("OpenCode update could not start the new background service")),
++        Effect.promise(() => preflight.fail("baton update could not start the new background service")),
+       ),
+     )
+     const session = Option.getOrUndefined(input.session)
+@@ -114,6 +118,10 @@ export default Runtime.handler(Commands, (input) =>
          sessionID: sessionExists ? session : undefined,
          newSessionID: sessionExists ? undefined : session,
          prompt: Option.getOrUndefined(input.prompt),
@@ -49,8 +133,270 @@ index cbf9d43..57b1823 100644
          auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
        },
        config: {
+@@ -121,22 +129,25 @@ export default Runtime.handler(Commands, (input) =>
+         get: () => runPromise(config.get()),
+         update: (update) => runPromise(config.update(update)),
+       },
+-      updater: {
+-        remote: requestedServer !== undefined,
+-        subscribe: (notify) => {
+-          if (latest) notify(latest)
+-          resultListeners.add(notify)
+-          return () => resultListeners.delete(notify)
+-        },
+-        check: (signal, notify) => {
+-          if (installing) notify(installing)
+-          installListeners.add(notify)
+-          return runPromise(checking.withPermits(1)(updater.check()), { signal }).finally(() =>
+-            installListeners.delete(notify),
+-          )
+-        },
+-        apply: (version) => runPromise(checking.withPermits(1)(updater.apply(version))),
+-      },
++      updater:
++        process.env.OPENCODE_CLIENT === "baton"
++          ? createBatonTuiUpdater()
++          : {
++              remote: requestedServer !== undefined,
++              subscribe: (notify) => {
++                if (latest) notify(latest)
++                resultListeners.add(notify)
++                return () => resultListeners.delete(notify)
++              },
++              check: (signal, notify) => {
++                if (installing) notify(installing)
++                installListeners.add(notify)
++                return runPromise(checking.withPermits(1)(updater.check()), { signal }).finally(() =>
++                  installListeners.delete(notify),
++                )
++              },
++              apply: (version) => runPromise(checking.withPermits(1)(updater.apply(version))),
++            },
+       packages: {
+         prepare: (spec, install = true) => runPromise(install ? npm.add(spec) : npm.resolve(spec)),
+       },
+@@ -156,3 +167,114 @@ export default Runtime.handler(Commands, (input) =>
+     }).pipe(Effect.provide(LayerNode.compile(Global.node)))
+   }),
+ )
++
++
++export function compareSemverStrings(a: string, b: string): number {
++  const pa = a.replace(/^v/i, "").split("-")[0]!.split(".").map((n) => Number.parseInt(n, 10) || 0)
++  const pb = b.replace(/^v/i, "").split("-")[0]!.split(".").map((n) => Number.parseInt(n, 10) || 0)
++  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
++    const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
++    if (diff !== 0) return diff
++  }
++  return 0
++}
++
++export function batonPlatformSlug(platform = process.platform, arch = process.arch): string {
++  const p = platform === "win32" ? "windows" : platform
++  const a = arch === "arm64" ? "arm64" : "x64"
++  return `${p}-${a}`
++}
++
++export async function fetchLatestBatonVersion(signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<string> {
++  const headers = { "user-agent": "baton-updater", accept: "application/json" }
++  try {
++    const res = await fetchImpl("https://api.github.com/repos/mxgamecoder/baton/releases/latest", { headers, signal })
++    if (res.ok) {
++      const data = (await res.json()) as { tag_name?: string }
++      const ver = String(data.tag_name ?? "").replace(/^v/i, "").trim()
++      if (/^\d+\.\d+\.\d+/.test(ver)) return ver
++    }
++  } catch (err) {
++    if (signal?.aborted) throw err
++  }
++  const cat = await fetchImpl("https://baton.lumorapp.app/api/catalog", { headers, signal })
++  if (!cat.ok) throw new Error(`Could not check for baton updates (${cat.status})`)
++  const body = (await cat.json()) as { version?: string; cli?: { version?: string } }
++  const fallback = String(body?.version ?? body?.cli?.version ?? "").replace(/^v/i, "").trim()
++  if (!/^\d+\.\d+\.\d+/.test(fallback)) throw new Error("Could not read latest baton version")
++  return fallback
++}
++
++export function createBatonTuiUpdater(fetchImpl: typeof fetch = fetch) {
++  const currentVersion = (process.env.BATON_VERSION || OPENCODE_VERSION).replace(/^v/i, "")
++  return {
++    remote: false,
++    subscribe: () => () => {},
++    check: async (signal: AbortSignal) => {
++      const latest = await fetchLatestBatonVersion(signal, fetchImpl)
++      if (compareSemverStrings(latest, currentVersion) > 0) {
++        return { type: "available" as const, version: latest }
++      }
++      return undefined
++    },
++    apply: async (version: string) => {
++      const slug = batonPlatformSlug()
++      if (!["windows-x64", "linux-x64", "linux-arm64"].includes(slug)) {
++        throw new Error(`No prebuilt baton release for ${slug}`)
++      }
++      const batonHome = process.env.BATON_HOME || path.join(os.homedir(), ".baton")
++      const runtimeDir = path.join(batonHome, "runtime", version)
++      const pkgName = `baton-${version}-${slug}`
++      const asset = `${pkgName}.zip`
++      const url = `https://github.com/mxgamecoder/baton/releases/download/v${version}/${asset}`
++      const tmpZip = path.join(os.tmpdir(), `${pkgName}-${process.pid}.zip`)
++      try {
++        const res = await fetchImpl(url, { redirect: "follow" })
++        if (!res.ok) throw new Error(`Failed to download ${asset} (${res.status})`)
++        const bytes = Buffer.from(await res.arrayBuffer())
++        fsSync.writeFileSync(tmpZip, bytes)
++        fsSync.mkdirSync(runtimeDir, { recursive: true })
++        if (process.platform === "win32") {
++          const ps = `Expand-Archive -LiteralPath '${tmpZip.replace(/'/g, "''")}' -DestinationPath '${runtimeDir.replace(/'/g, "''")}' -Force`
++          const ext = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8", windowsHide: true })
++          if (ext.status !== 0) throw new Error(ext.stderr || "Could not extract update archive")
++        } else {
++          const unz = spawnSync("unzip", ["-oq", tmpZip, "-d", runtimeDir], { encoding: "utf8" })
++          if (unz.status !== 0) {
++            const py = spawnSync("python3", ["-m", "zipfile", "-e", tmpZip, runtimeDir], { encoding: "utf8" })
++            if (py.status !== 0) throw new Error(unz.stderr || py.stderr || "Could not extract update archive")
++          }
++        }
++        const pkgDir = fsSync.existsSync(path.join(runtimeDir, pkgName)) ? path.join(runtimeDir, pkgName) : runtimeDir
++        fsSync.writeFileSync(path.join(batonHome, "runtime", "current.txt"), `${version}\n`, "utf8")
++        const binDir = path.join(batonHome, "bin")
++        fsSync.mkdirSync(binDir, { recursive: true })
++        if (process.platform !== "win32") {
++          for (const name of ["baton", "opencode"]) {
++            const src = path.join(pkgDir, name)
++            const dst = path.join(binDir, name)
++            if (fsSync.existsSync(src)) {
++              const stage = path.join(binDir, `.${name}.new.${process.pid}`)
++              fsSync.copyFileSync(src, stage)
++              fsSync.chmodSync(stage, 0o755)
++              fsSync.renameSync(stage, dst)
++            }
++          }
++        }
++        const pluginSrc = path.join(pkgDir, "plugin")
++        const pluginDst = path.join(binDir, "plugin")
++        if (fsSync.existsSync(pluginSrc)) {
++          fsSync.rmSync(pluginDst, { recursive: true, force: true })
++          fsSync.cpSync(pluginSrc, pluginDst, { recursive: true, force: true })
++        }
++        fsSync.writeFileSync(
++          path.join(batonHome, "pending-bin-update.json"),
++          JSON.stringify({ version, packageDir: pkgDir, createdAt: new Date().toISOString() }, null, 2) + "\n",
++          "utf8",
++        )
++      } finally {
++        fsSync.rmSync(tmpZip, { force: true })
++      }
++    },
++  }
++}
+diff --git a/packages/cli/src/services/update-preflight.tsx b/packages/cli/src/services/update-preflight.tsx
+index f5e76d9ae3..f44344bbd2 100644
+--- a/packages/cli/src/services/update-preflight.tsx
++++ b/packages/cli/src/services/update-preflight.tsx
+@@ -22,7 +22,7 @@ import {
+   untrack,
+ } from "solid-js"
+ 
+-const stages = ["Keeping your session safe", "Starting the new background service", "Loading OpenCode"] as const
++const stages = ["Keeping your session safe", "Starting the new background service", "Loading baton"] as const
+ const stageFloor = 480
+ const transitionDuration = 420
+ const completionHold = 650
+@@ -325,7 +325,7 @@ function UpdateFooter(props: {
+   const statusSweep = createSweep()
+   const runningHeader = () =>
+     phrase(
+-      ["OpenCode", colors.muted, true],
++      ["baton", colors.muted, true],
+       ["is updating", colors.muted],
+       ...(props.from
+         ? ([
+@@ -337,11 +337,11 @@ function UpdateFooter(props: {
+       [OPENCODE_VERSION, colors.accent],
+     )
+   const completedHeader = phrase(
+-    ["OpenCode", colors.muted, true],
++    ["baton", colors.muted, true],
+     ["updated to", colors.muted],
+     [OPENCODE_VERSION, colors.accent],
+   )
+-  const pausedHeader = phrase(["OpenCode", colors.muted, true], ["update paused", colors.muted])
++  const pausedHeader = phrase(["baton", colors.muted, true], ["update paused", colors.muted])
+   const outcomeStatus = () =>
+     props.outcome() === "success"
+       ? [...styled("✓", colors.success), ...styled(" Ready", colors.text)]
+diff --git a/packages/cli/test/auth-login-choices.test.ts b/packages/cli/test/auth-login-choices.test.ts
+index fc1f071861..4b151bd8de 100644
+--- a/packages/cli/test/auth-login-choices.test.ts
++++ b/packages/cli/test/auth-login-choices.test.ts
+@@ -28,3 +28,22 @@ test("groups the CLI choices like /connect while keeping stable login IDs", () =
+     { value: "mistral", label: "Mistral", category: "Services", connected: false },
+   ])
+ })
++
++
++test("baton mode limits login choices to Lumora Raw AI", () => {
++  const prev = process.env.OPENCODE_CLIENT
++  process.env.OPENCODE_CLIENT = "baton"
++  try {
++    expect(
++      loginChoices([
++        integration({ id: "rawai", name: "Lumora Raw AI" }),
++        integration({ id: "openai", name: "OpenAI" }),
++        integration({ id: "opencode-go", name: "OpenCode Go" }),
++        integration({ id: "github", name: "GitHub", metadata: { source: "mcp" } }),
++      ]),
++    ).toEqual([{ value: "rawai", label: "Lumora Raw AI", category: "Popular", connected: false }])
++  } finally {
++    if (prev === undefined) delete process.env.OPENCODE_CLIENT
++    else process.env.OPENCODE_CLIENT = prev
++  }
++})
+diff --git a/packages/cli/test/baton-updater.test.ts b/packages/cli/test/baton-updater.test.ts
+new file mode 100644
+index 0000000000..acea8f8ba3
+--- /dev/null
++++ b/packages/cli/test/baton-updater.test.ts
+@@ -0,0 +1,36 @@
++import { expect, test } from "bun:test"
++import { compareSemverStrings, batonPlatformSlug, fetchLatestBatonVersion, createBatonTuiUpdater } from "../src/commands/handlers/default"
++
++test("baton updater compares semver and maps platform slugs", () => {
++  expect(compareSemverStrings("0.4.12", "0.4.11")).toBeGreaterThan(0)
++  expect(compareSemverStrings("0.4.11", "0.4.11")).toBe(0)
++  expect(compareSemverStrings("0.4.10", "0.4.11")).toBeLessThan(0)
++  expect(batonPlatformSlug("win32", "x64")).toBe("windows-x64")
++  expect(batonPlatformSlug("linux", "arm64")).toBe("linux-arm64")
++})
++
++test("baton updater resolves version from GitHub releases or baton.lumorapp.app catalog", async () => {
++  const ver = await fetchLatestBatonVersion(undefined, async (url) => {
++    if (String(url).includes("api.github.com")) {
++      return new Response(JSON.stringify({ tag_name: "v0.4.12" }), { status: 200 })
++    }
++    return new Response("{}", { status: 500 })
++  })
++  expect(ver).toBe("0.4.12")
++
++  const fallbackVer = await fetchLatestBatonVersion(undefined, async (url) => {
++    if (String(url).includes("api.github.com")) return new Response("{}", { status: 403 })
++    return new Response(JSON.stringify({ success: true, version: "0.4.15" }), { status: 200 })
++  })
++  expect(fallbackVer).toBe("0.4.15")
++
++  const prev = process.env.BATON_VERSION
++  process.env.BATON_VERSION = "0.4.11"
++  try {
++    const updater = createBatonTuiUpdater(async () => new Response(JSON.stringify({ tag_name: "v0.4.12" }), { status: 200 }))
++    expect(await updater.check(new AbortController().signal)).toEqual({ type: "available", version: "0.4.12" })
++  } finally {
++    if (prev === undefined) delete process.env.BATON_VERSION
++    else process.env.BATON_VERSION = prev
++  }
++})
 diff --git a/packages/core/src/tool/plugin/websearch.ts b/packages/core/src/tool/plugin/websearch.ts
-index e25084b..4b02110 100644
+index e25084b0a4..4b021104c3 100644
 --- a/packages/core/src/tool/plugin/websearch.ts
 +++ b/packages/core/src/tool/plugin/websearch.ts
 @@ -79,7 +79,7 @@ export const Plugin = {
@@ -63,9 +409,18 @@ index e25084b..4b02110 100644
                                required: true,
                                custom: false,
 diff --git a/packages/tui/src/app.tsx b/packages/tui/src/app.tsx
-index 88939eb..06978a1 100644
+index 88939ebc85..a61a99353c 100644
 --- a/packages/tui/src/app.tsx
 +++ b/packages/tui/src/app.tsx
+@@ -4,7 +4,7 @@ import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
+ import { registerOpencodeSpinner } from "./component/register-spinner"
+ import { Effect, Latch } from "effect"
+ import { Service, type Endpoint } from "@opencode/client/effect/service"
+-import { OpenCode, type SessionInfo } from "@opencode/client"
++import { OpenCode, type LocationRef, type SessionInfo } from "@opencode/client"
+ import { Global } from "@opencode/util/global"
+ import { ClipboardProvider, useClipboard } from "./context/clipboard"
+ import { LogProvider, type LogSink } from "./context/log"
 @@ -503,8 +503,8 @@ function App() {
        .environment({ sessionID: session.id, variables: terminalEnvironment.variables })
        .catch(toast.error)
@@ -100,7 +455,7 @@ index 88939eb..06978a1 100644
    const [openSessions, setOpenSessions] = createSignal<SessionInfo[]>([])
    // Toast once when an MCP server enters a failed or needs-auth state so the user knows to act,
    // without having to open the status panel. Tracking the last alerted status avoids re-toasting
-@@ -607,27 +623,93 @@ function App() {
+@@ -607,27 +623,129 @@ function App() {
      if (!terminalTitleEnabled()) return
  
      if (route.data.type === "home") {
@@ -129,19 +484,49 @@ index 88939eb..06978a1 100644
    })
  
    const args = useArgs()
-+  // baton split: both halves are fixed at launch, so swapping cannot lose one.
-+  const splitHome = () => args.peerHome
-+  // A session opened with /new takes the left half; the partner stays on the right.
++  // baton split: track what owns the left half so /new and newly created sessions
++  // never lose Nova switching on F7/F8, leader+arrow, or mouse click.
++  const [splitLeftRoute, setSplitLeftRoute] = createSignal<
++    | { readonly type: "session"; readonly sessionID: string }
++    | { readonly type: "home"; readonly location?: LocationRef }
++  >({
++    type: "session",
++    sessionID: args.peerHome ?? args.sessionID ?? "",
++  })
++  createEffect(() => {
++    if (!args.peer) return
++    if (route.data.type === "home") {
++      setSplitLeftRoute({ type: "home", location: route.data.location })
++      return
++    }
++    if (route.data.type === "session" && route.data.sessionID !== args.peer) {
++      setSplitLeftRoute({ type: "session", sessionID: route.data.sessionID })
++    }
++  })
 +  const splitLeft = () => {
-+    const home = splitHome() ?? (route.data.type === "session" ? route.data.sessionID : undefined)
-+    if (route.data.type !== "session") return home
-+    if (route.data.sessionID === home || route.data.sessionID === args.peer) return home
-+    return route.data.sessionID
++    const left = splitLeftRoute()
++    if (left.type === "session" && left.sessionID) return left.sessionID
++    if (route.data.type === "session" && route.data.sessionID !== args.peer) return route.data.sessionID
++    return args.peerHome
 +  }
 +  const splitOther = () => {
 +    if (!args.peer) return undefined
 +    if (route.data.type !== "session") return args.peer
-+    return route.data.sessionID === args.peer ? (args.peerHome ?? args.peer) : args.peer
++    if (route.data.sessionID === args.peer) return splitLeft() ?? "home"
++    return args.peer
++  }
++  const navigateSplitLeft = () => {
++    const left = splitLeftRoute()
++    if (left.type === "home") {
++      route.navigate({ type: "home", location: left.location })
++      if (args.peer) local.agent.set("alex")
++      return
++    }
++    const target = left.sessionID || args.peerHome
++    if (target) route.navigate({ type: "session", sessionID: target })
++  }
++  const navigateSplitRight = () => {
++    if (args.peer) route.navigate({ type: "session", sessionID: args.peer })
 +  }
 +  Keymap.createLayer(() => ({
 +    mode: "global",
@@ -150,16 +535,22 @@ index 88939eb..06978a1 100644
 +      {
 +        id: "split.left",
 +        title: "Take the left agent",
-+        run: () => {
-+          if (args.peerHome) route.navigate({ type: "session", sessionID: args.peerHome })
-+        },
++        run: navigateSplitLeft,
 +      },
 +      {
 +        id: "split.right",
 +        title: "Take the right agent",
-+        run: () => {
-+          if (args.peer) route.navigate({ type: "session", sessionID: args.peer })
-+        },
++        run: navigateSplitRight,
++      },
++      {
++        id: "pane.focus.left",
++        title: "Focus left agent pane",
++        run: navigateSplitLeft,
++      },
++      {
++        id: "pane.focus.right",
++        title: "Focus right agent pane",
++        run: navigateSplitRight,
 +      },
 +      {
 +        id: "split.width.decrease",
@@ -193,12 +584,12 @@ index 88939eb..06978a1 100644
 +  Keymap.createLayer(() => ({
 +    mode: "global",
 +    enabled: () => splitOther() !== undefined,
-+    bindings: ["split.left", "split.right", "split.width.decrease", "split.width.increase", "split.width.reset"],
++    bindings: ["split.left", "split.right", "pane.focus.left", "pane.focus.right", "split.width.decrease", "split.width.increase", "split.width.reset"],
 +  }))
    const startupPrompt = args.prompt ? { text: args.prompt, files: [], agents: [], pasted: [] } : undefined
    onMount(() => {
      batch(() => {
-@@ -758,7 +840,8 @@ function App() {
+@@ -758,7 +876,8 @@ function App() {
                location.error?.location,
              ),
            })
@@ -208,7 +599,7 @@ index 88939eb..06978a1 100644
            if (model) local.model.set(model)
            dialog.clear()
          },
-@@ -1020,7 +1103,7 @@ function App() {
+@@ -1020,7 +1139,7 @@ function App() {
          ? [
              {
                name: "opencode.update",
@@ -217,7 +608,16 @@ index 88939eb..06978a1 100644
                slash: { name: "update" },
                run: () => updater.open?.("manual"),
                category: "System",
-@@ -1387,26 +1470,124 @@ function App() {
+@@ -1126,7 +1245,7 @@ function App() {
+         name: "docs.open",
+         title: "Open docs",
+         run: () => {
+-          openUrl("https://opencode.ai/docs").catch(() => {})
++          openUrl("https://baton.lumorapp.app").catch(() => {})
+           dialog.clear()
+         },
+         category: "System",
+@@ -1387,26 +1506,131 @@ function App() {
          onMouseDragEnd={tabsResize.onMouseDragEnd}
          onMouseUp={tabsResize.onMouseUp}
        >
@@ -247,16 +647,25 @@ index 88939eb..06978a1 100644
 +                      onMouseUp={splitResize.onMouseUp}
 +                    >
 +                      <box width={`${splitResize.size()}%`} minWidth={0} minHeight={0}>
-+                        <Home />
++                        <Home active={true} />
 +                      </box>
 +                      <box width={1} height="100%" backgroundColor={theme.background.raised.default} />
-+                      <box flexGrow={1} minWidth={0} minHeight={0}>
++                      <box flexGrow={1} minWidth={0} minHeight={0} position="relative">
 +                        <SessionFrame
 +                          sessionID={args.peer!}
 +                          verticalTabsWidth={0}
 +                          compact
 +                          active={false}
-+                          onActivate={() => route.navigate({ type: "session", sessionID: args.peer! })}
++                          onActivate={navigateSplitRight}
++                        />
++                        <box
++                          position="absolute"
++                          left={0}
++                          top={0}
++                          width="100%"
++                          height="100%"
++                          zIndex={20}
++                          onMouseDown={navigateSplitRight}
 +                        />
 +                      </box>
 +                      <PaneResizeHandle
@@ -293,18 +702,19 @@ index 88939eb..06978a1 100644
 +                          onMouseUp={splitResize.onMouseUp}
 +                        >
 +                          <box width={`${splitResize.size()}%`} minWidth={0} minHeight={0} position="relative">
-+                            <SessionFrame
-+                              sessionID={splitLeft() ?? sessionID}
-+                              verticalTabsWidth={0}
-+                              compact
-+                              active={route.data.type === "session" && route.data.sessionID === (splitLeft() ?? sessionID)}
-+                              onActivate={() => {
-+                                const left = splitLeft() ?? sessionID
-+                                if (route.data.type === "session" && route.data.sessionID !== left)
-+                                  route.navigate({ type: "session", sessionID: left })
-+                              }}
-+                            />
-+                            <Show when={!(route.data.type === "session" && route.data.sessionID === (splitLeft() ?? sessionID))}>
++                            <Show
++                              when={!(route.data.type === "session" && route.data.sessionID === args.peer && splitLeftRoute().type === "home")}
++                              fallback={<Home active={false} />}
++                            >
++                              <SessionFrame
++                                sessionID={splitLeft() ?? sessionID}
++                                verticalTabsWidth={0}
++                                compact
++                                active={route.data.type === "session" && route.data.sessionID === (splitLeft() ?? sessionID)}
++                                onActivate={navigateSplitLeft}
++                              />
++                            </Show>
++                            <Show when={route.data.type === "session" && route.data.sessionID === args.peer}>
 +                              <box
 +                                position="absolute"
 +                                left={0}
@@ -312,10 +722,7 @@ index 88939eb..06978a1 100644
 +                                width="100%"
 +                                height="100%"
 +                                zIndex={20}
-+                                onMouseDown={() => {
-+                                  const left = splitLeft() ?? sessionID
-+                                  route.navigate({ type: "session", sessionID: left })
-+                                }}
++                                onMouseDown={navigateSplitLeft}
 +                              />
 +                            </Show>
 +                          </box>
@@ -326,7 +733,7 @@ index 88939eb..06978a1 100644
 +                              verticalTabsWidth={0}
 +                              compact
 +                              active={route.data.type === "session" && route.data.sessionID === args.peer}
-+                              onActivate={() => route.navigate({ type: "session", sessionID: args.peer! })}
++                              onActivate={navigateSplitRight}
 +                            />
 +                            <Show when={!(route.data.type === "session" && route.data.sessionID === args.peer)}>
 +                              <box
@@ -336,7 +743,7 @@ index 88939eb..06978a1 100644
 +                                width="100%"
 +                                height="100%"
 +                                zIndex={20}
-+                                onMouseDown={() => route.navigate({ type: "session", sessionID: args.peer! })}
++                                onMouseDown={navigateSplitRight}
 +                              />
 +                            </Show>
 +                          </box>
@@ -349,24 +756,8 @@ index 88939eb..06978a1 100644
                      )}
                    </Show>
                  </Match>
-diff --git a/packages/tui/src/config/keybind.ts b/packages/tui/src/config/keybind.ts
-index 2f80c60..f850a79 100644
---- a/packages/tui/src/config/keybind.ts
-+++ b/packages/tui/src/config/keybind.ts
-@@ -95,6 +95,11 @@ export const Definitions = {
-   "session.sidebar.toggle": keybind("<leader>b", "Toggle sidebar"),
-   "pane.focus.left": keybind("<leader>left", "Focus session pane"),
-   "pane.focus.right": keybind("<leader>right", "Focus right pane"),
-+  "split.left": keybind("f7", "baton: take the left agent"),
-+  "split.right": keybind("f8", "baton: take the right agent"),
-+  "split.width.decrease": keybind("<leader>[", "baton: narrow the left agent pane"),
-+  "split.width.increase": keybind("<leader>]", "baton: widen the left agent pane"),
-+  "split.width.reset": keybind("<leader>0", "baton: reset the split to 50/50"),
-   "terminal.select": keybind("<leader>down", "Select terminal"),
-   "terminal.toggle": keybind("<leader>t", "Toggle terminal pane"),
-   "terminal.close": keybind("<leader>up", "Close terminal pane"),
 diff --git a/packages/tui/src/attention.ts b/packages/tui/src/attention.ts
-index 544668d..2220a33 100644
+index 544668de64..2220a33977 100644
 --- a/packages/tui/src/attention.ts
 +++ b/packages/tui/src/attention.ts
 @@ -32,7 +32,7 @@ type AttentionHost = Attention & {
@@ -378,8 +769,242 @@ index 544668d..2220a33 100644
  const TITLE_LIMIT = 80
  const MESSAGE_LIMIT = 240
  const BUILTIN_SOUNDS: Record<AttentionSoundName, string> = {
+diff --git a/packages/tui/src/component/dialog-integration.tsx b/packages/tui/src/component/dialog-integration.tsx
+index 845a408c79..517c6d6b5a 100644
+--- a/packages/tui/src/component/dialog-integration.tsx
++++ b/packages/tui/src/component/dialog-integration.tsx
+@@ -16,6 +16,7 @@ import { openUrl } from "@opencode/util/open"
+ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+ import { createStore } from "solid-js/store"
+ import { useClipboard } from "../context/clipboard"
++import { useConfig } from "../config"
+ import { useData } from "../context/data"
+ import { useClient } from "../context/client"
+ import { Keymap } from "../context/keymap"
+@@ -38,12 +39,13 @@ import {
+ } from "../util/form"
+ 
+ const INTEGRATION_PRIORITY: Record<string, number> = {
+-  "opencode-go": 0,
+-  opencode: 1,
+-  openai: 2,
+-  "github-copilot": 3,
+-  anthropic: 4,
+-  google: 5,
++  rawai: 0,
++  "opencode-go": 1,
++  opencode: 2,
++  openai: 3,
++  "github-copilot": 4,
++  anthropic: 5,
++  google: 6,
+ }
+ 
+ type ConnectMethod = Exclude<IntegrationInfo["methods"][number], { type: "env" }>
+@@ -89,15 +91,23 @@ export function connectionSummary(integration: IntegrationInfo) {
+ export function DialogIntegration(
+   props: { onConnected?: OnIntegrationConnected; integrationID?: string; autoConnect?: boolean } = {},
+ ) {
++  const config = useConfig()
+   const data = useData()
+   const currentLocation = useLocation()
+   const dialog = useDialog()
+   const theme = useTheme().surface("dialog")
+   const location = currentLocation.ref ?? data.location.default()
++  const onlyRawAi = createMemo(
++    () =>
++      process.env.OPENCODE_CLIENT === "baton" ||
++      (config.data.enabled_providers?.length === 1 && config.data.enabled_providers[0] === "rawai"),
++  )
+   const integrations = createMemo(() =>
+-    integrationOptions(data.location.integration.list(location) ?? []).filter(
+-      (integration) => props.integrationID === undefined || integration.id === props.integrationID,
+-    ),
++    integrationOptions(data.location.integration.list(location) ?? []).filter((integration) => {
++      if (props.integrationID !== undefined) return integration.id === props.integrationID
++      if (onlyRawAi()) return integration.id === "rawai"
++      return true
++    }),
+   )
+ 
+   createEffect(() => {
+@@ -146,7 +156,7 @@ export function DialogIntegration(
+       options={options()}
+       emptyView={
+         <box paddingLeft={4} paddingRight={4}>
+-          <text fg={theme.text.muted}>No integrations available</text>
++          <text fg={theme.text.muted}>{onlyRawAi() ? "Lumora Raw AI is the only provider in baton. Run `baton login`." : "No integrations available"}</text>
+         </box>
+       }
+       noMatchView={
+diff --git a/packages/tui/src/component/dialog-model.tsx b/packages/tui/src/component/dialog-model.tsx
+index a181fddd8c..8b6017dc15 100644
+--- a/packages/tui/src/component/dialog-model.tsx
++++ b/packages/tui/src/component/dialog-model.tsx
+@@ -193,7 +193,8 @@ export function sortModelOptions<
+ >(options: T[], grouped = true) {
+   return options.toSorted((a, b) => {
+     const provider = grouped
+-      ? Number(b.providerID === "opencode-go") - Number(a.providerID === "opencode-go") ||
++      ? Number(b.providerID === "rawai") - Number(a.providerID === "rawai") ||
++        Number(b.providerID === "opencode-go") - Number(a.providerID === "opencode-go") ||
+         Number(b.providerID === "opencode") - Number(a.providerID === "opencode")
+       : 0
+     if (provider !== 0) return provider
+diff --git a/packages/tui/src/component/dialog-pair.tsx b/packages/tui/src/component/dialog-pair.tsx
+index b39da7f74b..827f718036 100644
+--- a/packages/tui/src/component/dialog-pair.tsx
++++ b/packages/tui/src/component/dialog-pair.tsx
+@@ -68,7 +68,7 @@ export function DialogPair() {
+           </box>
+           <Show when={value.loopback}>
+             <text fg={theme.text.muted} wrapMode="word">
+-              Run `opencode service set hostname 0.0.0.0` to access the service remotely.
++              Run `baton link` to expose baton cleanly for phone or remote access.
+             </text>
+           </Show>
+         </box>
+diff --git a/packages/tui/src/component/dialog-session-list.tsx b/packages/tui/src/component/dialog-session-list.tsx
+index 9dde6afd09..d55eda2723 100644
+--- a/packages/tui/src/component/dialog-session-list.tsx
++++ b/packages/tui/src/component/dialog-session-list.tsx
+@@ -149,22 +149,44 @@ export function DialogSessionList() {
+     const pinnedSet = new Set(pinned)
+     const slotByID = new Map(local.session.slots().map((sessionID, index) => [sessionID, index + 1]))
+ 
++    const titleCounts = new Map<string, number>()
++    for (const item of sessions()) {
++      if (item.parentID) continue
++      const key = withTimestampedFallback(item)
++      titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1)
++    }
++
+     const option = (session: SessionInfo, category: string) => {
++      const baseTitle = withTimestampedFallback(session)
+       const directory = session.location.directory
+       const project = data.project.get(session.projectID)
+       const root = session.subpath ? path.resolve(directory, ...session.subpath.split("/").map(() => "..")) : directory
+       const relative = path.relative(project?.canonical ?? root, root)
+-      const footer =
++      const folder = path.basename(directory) || directory
++      const extDir =
+         relative.startsWith("..") || path.isAbsolute(relative)
+-          ? Locale.truncate(path.basename(relative), 25)
+-          : undefined
++          ? Locale.truncate(path.basename(relative), 20)
++          : allProjects()
++            ? Locale.truncate(folder, 20)
++            : undefined
++      const updated = new Date(session.time.updated)
++      const timeLabel = Number.isNaN(updated.getTime())
++        ? ""
++        : updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
++      const shortID = session.id.slice(-4)
++      const footer = [extDir, timeLabel, `#${shortID}`].filter(Boolean).join(" · ")
++      const duplicate = (titleCounts.get(baseTitle) ?? 0) > 1
++      const description = duplicate ? [folder, timeLabel].filter(Boolean).join(" · ") : undefined
+       const slot = sessionTabs.enabled() ? undefined : slotByID.get(session.id)
+       const deleting = toDelete() === session.id
+       const attention = sessionTabs.status(session.id).attention
+       return {
+         title: deleting
+           ? `Press ${shortcuts.get("session.delete")} again to confirm`
+-          : withTimestampedFallback(session),
++          : baseTitle,
++        description,
++        searchText: `${baseTitle} ${folder} ${session.id}`,
++        searchFooter: footer,
+         value: session.id,
+         category,
+         footer,
+diff --git a/packages/tui/src/component/dialog-update.tsx b/packages/tui/src/component/dialog-update.tsx
+index fd38846027..f26d12edaa 100644
+--- a/packages/tui/src/component/dialog-update.tsx
++++ b/packages/tui/src/component/dialog-update.tsx
+@@ -90,7 +90,7 @@ export function DialogUpdate(props: {
+       <box flexDirection="row" justifyContent="space-between">
+         <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
+           {state().type === "installing"
+-            ? "Updating OpenCode"
++            ? "Updating baton"
+             : state().type === "available" || state().type === "failed"
+               ? "Update available"
+               : "Update"}
+@@ -108,12 +108,12 @@ export function DialogUpdate(props: {
+               </Match>
+               <Match when={current.type === "available"}>
+                 <text fg={theme.text.muted}>
+-                  An update is available. After installing, you'll be prompted to restart OpenCode.
++                  An update is available. After installing, you'll be prompted to restart baton.
+                 </text>
+               </Match>
+               <Match when={current.type === "installing"}>
+                 <Spinner shimmer={theme.text.base}>
+-                  {current.type === "installing" ? `Installing OpenCode ${current.version}…` : ""}
++                  {current.type === "installing" ? `Installing baton ${current.version}…` : ""}
+                 </Spinner>
+               </Match>
+               <Match when={current.type === "installed"}>
+@@ -122,7 +122,7 @@ export function DialogUpdate(props: {
+                 </text>
+               </Match>
+               <Match when={current.type === "current"}>
+-                <text fg={theme.text.muted}>OpenCode is already up to date.</text>
++                <text fg={theme.text.muted}>baton is already up to date.</text>
+               </Match>
+               <Match when={current.type === "unavailable"}>
+                 <text fg={theme.text.muted} wrapMode="word">
+diff --git a/packages/tui/src/component/error-component.tsx b/packages/tui/src/component/error-component.tsx
+index 48ad4b107d..b767749160 100644
+--- a/packages/tui/src/component/error-component.tsx
++++ b/packages/tui/src/component/error-component.tsx
+@@ -117,7 +117,7 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?:
+         {/* Headline */}
+         <box flexDirection="column" alignItems="center" flexShrink={0}>
+           <text attributes={TextAttributes.BOLD} fg={colors.text}>
+-            OpenCode crashed
++            baton crashed
+           </text>
+           <Show when={showSubtext()}>
+             <text fg={colors.muted}>An unexpected error stopped the session.</text>
+@@ -210,7 +210,7 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?:
+                   ? "Clipboard write failed. Try again or report the crash manually."
+                   : "Copy the report and open a GitHub issue to help us fix this."}
+             </text>
+-            <text fg={colors.muted}>OpenCode {app.version}</text>
++            <text fg={colors.muted}>baton {app.version}</text>
+           </box>
+         </Show>
+       </box>
+@@ -222,14 +222,14 @@ function buildIssueURL(message: string, stack: string, version: string) {
+   // Field keys match the ids in .github/ISSUE_TEMPLATE/bug-report.yml so the issue
+   // form opens pre-filled. Populating os/terminal/reproduce keeps the report past
+   // the contributing-guidelines compliance check, which pushes for system info.
+-  const url = new URL("https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml")
++  const url = new URL("https://github.com/mxgamecoder/baton/issues/new")
+   url.searchParams.set("title", `TUI crash: ${message}`)
+-  url.searchParams.set("opencode-version", version)
++  url.searchParams.set("baton-version", version)
+   url.searchParams.set("os", describeOS())
+   url.searchParams.set("terminal", describeTerminal())
+   url.searchParams.set(
+     "reproduce",
+-    "Reported automatically from the OpenCode crash screen. If you can, describe what you were doing when it crashed.",
++    "Reported automatically from the baton crash screen. If you can, describe what you were doing when it crashed.",
+   )
+ 
+   // Budget the stack against the fully URL-encoded length (not the raw length) so
+@@ -238,7 +238,7 @@ function buildIssueURL(message: string, stack: string, version: string) {
+   // so measuring url.toString() is both correct and safe on any input.
+   const MAX_URL_LENGTH = 6000
+   const marker = "\n… (truncated)"
+-  const head = `The OpenCode TUI crashed with an unexpected error.\n\n**Error:** ${message}\n\n**Stack trace:**\n`
++  const head = `The baton TUI crashed with an unexpected error.\n\n**Error:** ${message}\n\n**Stack trace:**\n`
+   const setBody = (body: string) => url.searchParams.set("description", head + "```\n" + body + "\n```")
+ 
+   setBody(stack)
 diff --git a/packages/tui/src/component/prompt/index.tsx b/packages/tui/src/component/prompt/index.tsx
-index 73f61f3..aeda941 100644
+index 73f61f329c..aeda94182f 100644
 --- a/packages/tui/src/component/prompt/index.tsx
 +++ b/packages/tui/src/component/prompt/index.tsx
 @@ -76,6 +76,8 @@ export type PromptProps = {
@@ -439,7 +1064,7 @@ index 73f61f3..aeda941 100644
          providerLabel: model.provider,
          variant: local.model.variant.current(),
 diff --git a/packages/tui/src/component/session-frame.tsx b/packages/tui/src/component/session-frame.tsx
-index ef267d8..0af1168 100644
+index ef267d8ed6..0af1168c71 100644
 --- a/packages/tui/src/component/session-frame.tsx
 +++ b/packages/tui/src/component/session-frame.tsx
 @@ -26,7 +26,14 @@ import { useToast } from "../ui/toast"
@@ -522,8 +1147,21 @@ index ef267d8..0af1168 100644
              sidebarVisible={rightPane() === "sidebar"}
              onToggleSidebar={toggleSidebar}
              terminals={sessions.available()}
+diff --git a/packages/tui/src/component/terminal-pane.tsx b/packages/tui/src/component/terminal-pane.tsx
+index 51ce39e5c1..d6be579b2f 100644
+--- a/packages/tui/src/component/terminal-pane.tsx
++++ b/packages/tui/src/component/terminal-pane.tsx
+@@ -240,7 +240,7 @@ export function TerminalPane(props: {
+       }
+       if (message.type !== "attached") return
+       if (!("inputProtocol" in message) || message.inputProtocol !== 1) {
+-        setFailure("Persistent terminal server is out of date; restart OpenCode")
++        setFailure("Persistent terminal server is out of date; restart baton")
+         next.close()
+         return
+       }
 diff --git a/packages/tui/src/config/index.tsx b/packages/tui/src/config/index.tsx
-index 92f595a..f002662 100644
+index 92f595aae5..f002662b30 100644
 --- a/packages/tui/src/config/index.tsx
 +++ b/packages/tui/src/config/index.tsx
 @@ -245,7 +245,7 @@ export const Info = Schema.Struct({
@@ -535,8 +1173,24 @@ index 92f595a..f002662 100644
    }),
    mouse: Schema.optional(Schema.Boolean).annotate({ description: "Enable terminal mouse capture" }),
    cursor: Schema.optional(Cursor),
+diff --git a/packages/tui/src/config/keybind.ts b/packages/tui/src/config/keybind.ts
+index 2f80c60ead..f850a79a04 100644
+--- a/packages/tui/src/config/keybind.ts
++++ b/packages/tui/src/config/keybind.ts
+@@ -95,6 +95,11 @@ export const Definitions = {
+   "session.sidebar.toggle": keybind("<leader>b", "Toggle sidebar"),
+   "pane.focus.left": keybind("<leader>left", "Focus session pane"),
+   "pane.focus.right": keybind("<leader>right", "Focus right pane"),
++  "split.left": keybind("f7", "baton: take the left agent"),
++  "split.right": keybind("f8", "baton: take the right agent"),
++  "split.width.decrease": keybind("<leader>[", "baton: narrow the left agent pane"),
++  "split.width.increase": keybind("<leader>]", "baton: widen the left agent pane"),
++  "split.width.reset": keybind("<leader>0", "baton: reset the split to 50/50"),
+   "terminal.select": keybind("<leader>down", "Select terminal"),
+   "terminal.toggle": keybind("<leader>t", "Toggle terminal pane"),
+   "terminal.close": keybind("<leader>up", "Close terminal pane"),
 diff --git a/packages/tui/src/context/args.tsx b/packages/tui/src/context/args.tsx
-index 8a9a852..e804334 100644
+index 8a9a8528a9..e8043345c0 100644
 --- a/packages/tui/src/context/args.tsx
 +++ b/packages/tui/src/context/args.tsx
 @@ -8,6 +8,12 @@ export interface Args {
@@ -553,20 +1207,163 @@ index 8a9a852..e804334 100644
    auto?: boolean
  }
 diff --git a/packages/tui/src/feature-plugins/sidebar/footer.tsx b/packages/tui/src/feature-plugins/sidebar/footer.tsx
-index b875d5f..6c18f92 100644
+index b875d5ffe8..f6598ee9d3 100644
 --- a/packages/tui/src/feature-plugins/sidebar/footer.tsx
 +++ b/packages/tui/src/feature-plugins/sidebar/footer.tsx
-@@ -54,7 +54,7 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
+@@ -54,9 +54,9 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
                ✕
              </text>
            </box>
 -          <text fg={props.context.theme.text.muted}>OpenCode includes free models so you can start immediately.</text>
 +          <text fg={props.context.theme.text.muted}>baton — two agents, one project. F7 / F8 switches halves.</text>
            <text fg={props.context.theme.text.muted}>
-             Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
+-            Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
++            Connect Lumora Raw AI (/connect or baton login) to use baton models
            </text>
+           <box
+             id="sidebar.footer.getting-started.connect"
+diff --git a/packages/tui/src/feature-plugins/system/stats.tsx b/packages/tui/src/feature-plugins/system/stats.tsx
+index 950d322422..e83feb9bff 100644
+--- a/packages/tui/src/feature-plugins/system/stats.tsx
++++ b/packages/tui/src/feature-plugins/system/stats.tsx
+@@ -62,7 +62,7 @@ export function StatsPoster(props: { stats: SessionStatsInfo }) {
+     <box width={width()} flexDirection="column" alignItems="center" flexShrink={0} gap={compact() ? 1 : 2}>
+       <box width="100%" flexDirection={width() < 44 ? "column" : "row"} justifyContent="space-between">
+         <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
+-          opencode / stats
++          baton / stats
+         </text>
+         <text fg={theme.text.muted}>{dates()}</text>
+       </box>
+@@ -131,7 +131,7 @@ export function StatsPoster(props: { stats: SessionStatsInfo }) {
+         </For>
+       </box>
+       <box width="100%" flexDirection="row" justifyContent="flex-end">
+-        <text fg={theme.text.base}>opencode.ai</text>
++        <text fg={theme.text.base}>baton.lumorapp.app</text>
+       </box>
+     </box>
+   )
+diff --git a/packages/tui/src/logo.ts b/packages/tui/src/logo.ts
+index 8c570fb934..b16fa456bf 100644
+--- a/packages/tui/src/logo.ts
++++ b/packages/tui/src/logo.ts
+@@ -1,9 +1,9 @@
+ export const logo = {
+-  left: ["                   ", "█▀▀█ █▀▀█ █▀▀█ █▀▀▄", "█__█ █__█ █^^^ █__█", "▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀~~▀"],
+-  right: ["             ▄     ", "█▀▀▀ █▀▀█ █▀▀█ █▀▀█", "█___ █__█ █__█ █^^^", "▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"],
++  left: ["               ", "█▀▀▄ █▀▀█ ▀▀█▀▀", "█^^█ █^^█   █  ", "▀▀▀▀ ▀~~▀   ▀  "],
++  right: ["         ", "█▀▀█ █▀▀▄", "█__█ █__█", "▀▀▀▀ ▀~~▀"],
+ }
+ 
+ export const go = {
+-  left: ["    ", "█▀▀▀", "█_^█", "▀▀▀▀"],
+-  right: ["    ", "█▀▀█", "█__█", "▀▀▀▀"],
++  left: ["    ", "█▀▀▄", "█^^█", "▀▀▀▀"],
++  right: ["         ", "█▀▀█ █▀▀▄", "█__█ █__█", "▀▀▀▀ ▀~~▀"],
+ }
+diff --git a/packages/tui/src/mini/footer.permission.tsx b/packages/tui/src/mini/footer.permission.tsx
+index 6f11e8573a..2f23862eba 100644
+--- a/packages/tui/src/mini/footer.permission.tsx
++++ b/packages/tui/src/mini/footer.permission.tsx
+@@ -110,7 +110,7 @@ export function RejectField(props: {
+       minHeight={1}
+       maxHeight={3}
+       wrapMode="word"
+-      placeholder="Tell OpenCode what to do differently"
++      placeholder="Tell baton what to do differently"
+       placeholderColor={props.theme.muted}
+       textColor={props.theme.formfieldText}
+       focusedTextColor={props.theme.formfieldFocusedText}
+@@ -322,7 +322,7 @@ export function RunPermissionBody(props: {
+           {title()}
+         </text>
+         <Show when={!compact() && stage() === "reject"}>
+-          <text fg={props.theme.muted}>Tell OpenCode what to do differently</text>
++          <text fg={props.theme.muted}>Tell baton what to do differently</text>
+         </Show>
+       </box>
+ 
+diff --git a/packages/tui/src/mini/footer.prompt.tsx b/packages/tui/src/mini/footer.prompt.tsx
+index d698f12a33..0f144209b0 100644
+--- a/packages/tui/src/mini/footer.prompt.tsx
++++ b/packages/tui/src/mini/footer.prompt.tsx
+@@ -534,7 +534,7 @@ export function createPromptState(input: PromptInput): PromptState {
+         description: "compact older session context to free space",
+       } satisfies SlashOption,
+       ...EXIT_COMMANDS.map(
+-        (name) => ({ kind: "slash", name, display: `/${name}`, description: "close OpenCode" }) satisfies SlashOption,
++        (name) => ({ kind: "slash", name, display: `/${name}`, description: "close baton" }) satisfies SlashOption,
+       ),
+     ]
+     const hidden = new Set(builtins.map((item) => item.name))
+diff --git a/packages/tui/src/mini/runtime.lifecycle.ts b/packages/tui/src/mini/runtime.lifecycle.ts
+index 6a103bc8dd..950344dd07 100644
+--- a/packages/tui/src/mini/runtime.lifecycle.ts
++++ b/packages/tui/src/mini/runtime.lifecycle.ts
+@@ -174,8 +174,8 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
+   if (mono) renderer.on(CliRenderEvents.EXTERNAL_OUTPUT, monoSnapshot)
+   const setTitle = (title?: string) => {
+     if (input.host.platform !== "linux") return
+-    if (!title || isFallbackTitle(title)) return renderer.setTerminalTitle("OpenCode")
+-    renderer.setTerminalTitle(`OC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
++    if (!title || isFallbackTitle(title)) return renderer.setTerminalTitle("baton")
++    renderer.setTerminalTitle(`baton | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
+   }
+   setTitle(input.sessionTitle)
+   const theme = await resolveRunTheme(renderer, tuiConfig.theme, mono)
+diff --git a/packages/tui/src/mini/splash.ts b/packages/tui/src/mini/splash.ts
+index 123b224f45..25657ab539 100644
+--- a/packages/tui/src/mini/splash.ts
++++ b/packages/tui/src/mini/splash.ts
+@@ -181,7 +181,7 @@ function buildExit(input: SplashWriterInput, ctx: ScrollbackRenderContext): Scro
+   const body_left = (mark[0]?.length ?? 0) + 2
+   const session = "Session  "
+   const label = "Continue "
+-  const command = `opencode mini -s ${meta.session_id}`
++  const command = `baton mini -s ${meta.session_id}`
+   const wide = body_left + stringWidth(label + command) <= width
+   const commandHeight = wide ? 1 : Math.ceil(stringWidth(command) / width)
+ 
+diff --git a/packages/tui/src/routes/home.tsx b/packages/tui/src/routes/home.tsx
+index 71e7b64339..9009154201 100644
+--- a/packages/tui/src/routes/home.tsx
++++ b/packages/tui/src/routes/home.tsx
+@@ -22,7 +22,7 @@ const placeholder = {
+   shell: ["ls -la", "git status", "pwd"],
+ }
+ 
+-export function Home() {
++export function Home(props: { active?: boolean } = {}) {
+   const route = useRouteData("home")
+   const promptRef = usePromptRef()
+   const [ref, setRef] = createSignal<PromptRef | undefined>()
+@@ -50,6 +50,14 @@ export function Home() {
+     editor.clearSelection()
+   })
+ 
++  createEffect(() => {
++    const r = ref()
++    if (!r || props.active === false) return
++    requestAnimationFrame(() => {
++      if (!r.focused) r.focus()
++    })
++  })
++
+   const bind = (r: PromptRef | undefined) => {
+     setRef(r)
+     promptRef.set(r)
+@@ -99,7 +107,7 @@ export function Home() {
+         <box height={1} flexShrink={0} />
+         <UpdateNotification width={logoWidth()} />
+         <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
+-          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
++          <Prompt ref={bind} active={props.active} placeholders={placeholder} disabled={forms().length > 0} />
+         </box>
+         <box flexGrow={1} minHeight={0} />
+       </box>
 diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
-index a89ed12..baee16a 100644
+index a89ed127b3..baee16a0f9 100644
 --- a/packages/tui/src/routes/session/index.tsx
 +++ b/packages/tui/src/routes/session/index.tsx
 @@ -152,6 +152,10 @@ export function Session(props: {
@@ -954,7 +1751,7 @@ index a89ed12..baee16a 100644
              (error) => error,
            )
 diff --git a/packages/tui/src/routes/session/permission.tsx b/packages/tui/src/routes/session/permission.tsx
-index 07338ab..4dd2dd0 100644
+index 07338aba69..4dd2dd04c8 100644
 --- a/packages/tui/src/routes/session/permission.tsx
 +++ b/packages/tui/src/routes/session/permission.tsx
 @@ -325,7 +325,7 @@ function RejectPrompt(props: {
@@ -966,3 +1763,312 @@ index 07338ab..4dd2dd0 100644
          </box>
        </box>
        <box
+diff --git a/packages/tui/src/util/error-details.ts b/packages/tui/src/util/error-details.ts
+index 552e383d4c..753765ecfb 100644
+--- a/packages/tui/src/util/error-details.ts
++++ b/packages/tui/src/util/error-details.ts
+@@ -8,14 +8,14 @@ export function errorDetails(input: { title: string; error: string; context?: st
+   return {
+     text,
+     prompt: [
+-      "Investigate why this OpenCode component failed in the current project.",
++      "Investigate why this baton component failed in the current project.",
+       text,
+       ...(input.diagnosticRef
+         ? [
+             `Find the server log entry matching reference ${input.diagnosticRef} and inspect its original cause. If the server logs are not accessible from this session, say so and ask for the matching log entry; do not infer the cause from the reference alone.`,
+           ]
+         : []),
+-      "Inspect the relevant project and global OpenCode configuration, startup or loading behavior, required environment variables or credentials, dependencies, and logs. Identify the root cause and recommend a fix. Do not expose credentials.",
++      "Inspect the relevant project and global baton configuration, startup or loading behavior, required environment variables or credentials, dependencies, and logs. Identify the root cause and recommend a fix. Do not expose credentials.",
+     ].join("\n\n"),
+   }
+ }
+diff --git a/packages/tui/src/util/error.ts b/packages/tui/src/util/error.ts
+index 33dff7be58..6d76dbd353 100644
+--- a/packages/tui/src/util/error.ts
++++ b/packages/tui/src/util/error.ts
+@@ -24,8 +24,8 @@ export function cliErrorMessage(input: unknown): string | undefined {
+     return [
+       `Model not found: ${field(model, "providerID")}/${field(model, "modelID")}`,
+       ...(suggestions.length ? ["Did you mean: " + suggestions.join(", ")] : []),
+-      "Try: `opencode models` to list available models",
+-      "Or check your config (opencode.json) provider/model names",
++      "Try: `baton models` to list available models",
++      "Or check your baton config (Lumora Raw AI) model settings",
+     ].join("\n")
+   }
+ 
+diff --git a/packages/tui/src/util/presentation.ts b/packages/tui/src/util/presentation.ts
+index eb24ad0efc..d89700da21 100644
+--- a/packages/tui/src/util/presentation.ts
++++ b/packages/tui/src/util/presentation.ts
+@@ -29,7 +29,7 @@ export function sessionEpilogue(input: { title: string; sessionID?: string }) {
+     ...wordmark("  "),
+     "",
+     `  ${weak("Session")}${bold}${input.title}${reset}`,
+-    `  ${weak("Continue")}${bold}opencode -s ${input.sessionID}${reset}`,
++    `  ${weak("Continue")}${bold}baton -s ${input.sessionID}${reset}`,
+     "",
+   ].join("\n")
+ }
+diff --git a/packages/tui/test/cli/tui/dialog-integration.test.tsx b/packages/tui/test/cli/tui/dialog-integration.test.tsx
+index 744ec506f7..2487872752 100644
+--- a/packages/tui/test/cli/tui/dialog-integration.test.tsx
++++ b/packages/tui/test/cli/tui/dialog-integration.test.tsx
+@@ -398,3 +398,79 @@ async function renderIntegration(activeLocation?: LocationRef, form?: FormFields
+     },
+   }
+ }
++
++
++test("baton config filters /connect integrations to Lumora Raw AI only", async () => {
++  const dir = process.cwd()
++  const activeLocation = { directory: dir }
++  const events = createEventStream()
++  const calls = createFetch((url) => {
++    const location = {
++      directory: dir,
++      project: { id: "proj_test", directory: dir, canonical: dir },
++    }
++    if (url.pathname === "/api/integration") {
++      return json({
++        location,
++        data: [
++          { id: "rawai", name: "Lumora Raw AI", methods: [{ type: "key", label: "Manually enter API Key" }], connections: [] },
++          { id: "opencode-go", name: "OpenCode Go", methods: [{ type: "oauth", id: "go", label: "Go" }], connections: [] },
++          { id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] },
++        ],
++      })
++    }
++    if (url.pathname === "/api/model" || url.pathname === "/api/provider") {
++      return json({ location, data: [] })
++    }
++    return undefined
++  }, events)
++
++  function ProbeBaton() {
++    const data = useData()
++    const dialog = useDialog()
++    const location = useLocation()
++    onMount(() => {
++      location.set(activeLocation)
++      void data.location.integration
++        .sync(activeLocation)
++        .then(() => dialog.replace(() => <DialogIntegration />))
++    })
++    return null
++  }
++
++  const cfg = createTuiResolvedConfig()
++  ;(cfg as { enabled_providers?: string[] }).enabled_providers = ["rawai"]
++  const app = await testRender(
++    () => (
++      <TestTuiContexts>
++        <ConfigProvider config={cfg}>
++          <Keymap.Provider>
++            <ToastProvider>
++              <ClientProvider api={createApi(calls.fetch)}>
++                <DataProvider directory={dir}>
++                  <LocationProvider>
++                    <ThemeProvider mode="dark" source={emptyThemeSource}>
++                      <DialogProvider>
++                        <ProbeBaton />
++                      </DialogProvider>
++                    </ThemeProvider>
++                  </LocationProvider>
++                </DataProvider>
++              </ClientProvider>
++            </ToastProvider>
++          </Keymap.Provider>
++        </ConfigProvider>
++      </TestTuiContexts>
++    ),
++    { width: 80, height: 24, kittyKeyboard: true },
++  )
++  app.renderer.start()
++  try {
++    const frame = await app.waitForFrame((f) => f.includes("Lumora Raw AI"))
++    expect(frame).toContain("Lumora Raw AI")
++    expect(frame).not.toContain("OpenCode Go")
++    expect(frame).not.toContain("OpenAI")
++  } finally {
++    app.renderer.destroy()
++  }
++})
+diff --git a/packages/tui/test/cli/tui/dialog-session-list.test.tsx b/packages/tui/test/cli/tui/dialog-session-list.test.tsx
+index e09621dc7b..0fbb3c03d9 100644
+--- a/packages/tui/test/cli/tui/dialog-session-list.test.tsx
++++ b/packages/tui/test/cli/tui/dialog-session-list.test.tsx
+@@ -128,3 +128,110 @@ test("scopes sessions to the active session location", async () => {
+     await temporary[Symbol.asyncDispose]()
+   }
+ })
++
++
++test("shows distinguishable metadata for duplicate Alex and Nova session titles", async () => {
++  const active = process.cwd()
++  const events = createEventStream()
++  const calls = createFetch((url) => {
++    if (url.pathname === "/api/location") {
++      return json({ directory: active, project: { id: "proj_b", directory: active, canonical: active } })
++    }
++    if (url.pathname !== "/api/session") return undefined
++    const parentID = url.searchParams.get("parentID")
++    if (parentID && parentID !== "null") return json({ data: [], cursor: {} })
++    return json({
++      data: [
++        {
++          id: "ses_alex_a1b2",
++          projectID: "proj_b",
++          cost: 0,
++          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
++          time: { created: 1700000000000, updated: 1700000000000 },
++          title: "Alex",
++          location: { directory: active },
++        },
++        {
++          id: "ses_alex_c3d4",
++          projectID: "proj_b",
++          cost: 0,
++          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
++          time: { created: 1700003600000, updated: 1700003600000 },
++          title: "Alex",
++          location: { directory: active },
++        },
++      ],
++      cursor: {},
++    })
++  }, events)
++  const temporary = await tmpdir()
++  let storage!: ReturnType<typeof useStorage>
++  function ProbeDup() {
++    const data = useData()
++    const dialog = useDialog()
++    const route = useRoute()
++    storage = useStorage()
++    onMount(() => {
++      data.session.remember({
++        id: "ses_alex_a1b2",
++        projectID: "proj_b",
++        cost: 0,
++        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
++        time: { created: 1700000000000, updated: 1700000000000 },
++        title: "Alex",
++        location: { directory: active },
++      })
++      route.navigate({ type: "session", sessionID: "ses_alex_a1b2" })
++      dialog.replace(() => <DialogSessionList />)
++    })
++    return null
++  }
++  const app = await testRender(
++    () => (
++      <TestTuiContexts paths={{ state: temporary.path }}>
++        <TuiAppProvider value={{ name: "baton", version: "test", channel: "baton" }}>
++          <StorageProvider>
++            <ArgsProvider>
++              <ConfigProvider config={createTuiResolvedConfig()}>
++                <Keymap.Provider>
++                  <ToastProvider>
++                    <RouteProvider>
++                      <ClientProvider api={createApi(calls.fetch)}>
++                        <PermissionProvider>
++                          <DataProvider directory={active}>
++                            <LocationProvider>
++                              <SessionTabsProvider>
++                                <ThemeProvider mode="dark" source={emptyThemeSource}>
++                                  <LocalProvider>
++                                    <DialogProvider>
++                                      <ProbeDup />
++                                    </DialogProvider>
++                                  </LocalProvider>
++                                </ThemeProvider>
++                              </SessionTabsProvider>
++                            </LocationProvider>
++                          </DataProvider>
++                        </PermissionProvider>
++                      </ClientProvider>
++                    </RouteProvider>
++                  </ToastProvider>
++                </Keymap.Provider>
++              </ConfigProvider>
++            </ArgsProvider>
++          </StorageProvider>
++        </TuiAppProvider>
++      </TestTuiContexts>
++    ),
++    { width: 100, height: 30, kittyKeyboard: true },
++  )
++  app.renderer.start()
++  try {
++    const frame = await app.waitForFrame((v) => v.includes("#a1b2") && v.includes("#c3d4"))
++    expect(frame).toContain("#a1b2")
++    expect(frame).toContain("#c3d4")
++  } finally {
++    app.renderer.destroy()
++    await storage.flush()
++    await temporary[Symbol.asyncDispose]()
++  }
++})
+diff --git a/packages/tui/test/component/dialog-update.test.tsx b/packages/tui/test/component/dialog-update.test.tsx
+index 066933e036..e755e5abef 100644
+--- a/packages/tui/test/component/dialog-update.test.tsx
++++ b/packages/tui/test/component/dialog-update.test.tsx
+@@ -48,8 +48,8 @@ test("installation progress replaces checking while the update job is still pend
+     setState({ type: "installing", version: "2.0.0" })
+     await app.waitForFrame(
+       (frame) =>
+-        frame.includes("Updating OpenCode") &&
+-        frame.includes("Installing OpenCode 2.0.0") &&
++        frame.includes("Updating baton") &&
++        frame.includes("Installing baton 2.0.0") &&
+         !frame.includes("Checking"),
+     )
+     expect(app.captureCharFrame()).not.toContain("Skip")
+diff --git a/packages/tui/test/feature-plugins/sidebar-footer.test.tsx b/packages/tui/test/feature-plugins/sidebar-footer.test.tsx
+index 8a872f9238..0c07d3731a 100644
+--- a/packages/tui/test/feature-plugins/sidebar-footer.test.tsx
++++ b/packages/tui/test/feature-plugins/sidebar-footer.test.tsx
+@@ -86,7 +86,7 @@ test("sidebar shows onboarding without a connected integration", async () => {
+   try {
+     const frame = app.captureCharFrame()
+     expect(frame).toContain("Getting started")
+-    expect(frame).toContain("OpenCode includes free models")
++    expect(frame).toContain("Connect Lumora Raw AI")
+     expect(frame).toContain("Connect provider")
+     expect(frame).toContain("/connect")
+   } finally {
+diff --git a/packages/tui/test/stats.view.test.tsx b/packages/tui/test/stats.view.test.tsx
+index 4507dda341..b877130f3b 100644
+--- a/packages/tui/test/stats.view.test.tsx
++++ b/packages/tui/test/stats.view.test.tsx
+@@ -73,7 +73,7 @@ test("stats shows only this year and returns after errors or success", async ()
+       setup
+         .captureCharFrame()
+         .split("\n")
+-        .find((line) => line.includes("opencode / stats")),
++        .find((line) => line.includes("baton / stats")),
+     ).not.toContain("tab")
+     setup.mockInput.pressKey("RETURN")
+     setup.mockInput.pressKey("SPACE")
+@@ -85,7 +85,7 @@ test("stats shows only this year and returns after errors or success", async ()
+     expect(setup.captureCharFrame()).toContain("TOKENS")
+     expect(setup.captureCharFrame()).not.toContain("headline")
+     setup.mockInput.pressKey("ESCAPE")
+-    await setup.waitForFrame((frame) => frame.includes("commands") && !frame.includes("opencode / stats"))
++    await setup.waitForFrame((frame) => frame.includes("commands") && !frame.includes("baton / stats"))
+   } finally {
+     if (!setup.renderer.isDestroyed) setup.renderer.destroy()
+     await task.finally(() => server.stop(true))
+diff --git a/packages/tui/test/util/presentation.test.ts b/packages/tui/test/util/presentation.test.ts
+index d1aab4ea49..87a0b51b97 100644
+--- a/packages/tui/test/util/presentation.test.ts
++++ b/packages/tui/test/util/presentation.test.ts
+@@ -4,5 +4,5 @@ import { sessionEpilogue } from "../../src/util/presentation"
+ test("formats session continuation summary", () => {
+   const epilogue = sessionEpilogue({ title: "A session", sessionID: "ses_123" })
+   expect(epilogue).toContain("A session")
+-  expect(epilogue).toContain("opencode -s ses_123")
++  expect(epilogue).toContain("baton -s ses_123")
+ })

@@ -2,7 +2,7 @@
 # Usage: irm https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
-$version = '0.4.10'
+$version = '0.4.11'
 $asset = "baton-$version-windows-x64.zip"
 $url = "https://github.com/mxgamecoder/baton/releases/download/v$version/$asset"
 $homeDir = Join-Path $env:USERPROFILE '.baton'
@@ -35,9 +35,9 @@ if ($userPath -notlike "*$binDir*") {
 
 Write-Host ''
 Write-Host 'Baton installed under Lumora. Next steps:'
-Write-Host '  baton login                         # connect Lumora + auto Raw AI + sync'
+Write-Host '  cd your-project; baton              # auto-links Lumora + opens Alex + Nova'
+Write-Host '  baton login                         # link Lumora + auto Raw AI + start'
 Write-Host '  baton models                        # Lumora Raw AI models (rawai/rawai)'
-Write-Host '  cd your-project; baton              # start Alex + Nova'
 Write-Host '  baton sync                          # sync workspace with baton.lumorapp.app'
 Write-Host '  baton link                          # local / HTTPS URL for phone access'
 Write-Host ''

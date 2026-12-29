@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import {
+  browserOpenSpecs,
   collectWorkspaceDirs,
   collectWorkspaceFiles,
   conflictCopyPath,
@@ -396,5 +397,26 @@ describe("baton sync & Raw AI provisioning", () => {
     } finally {
       await rm(tmp, { recursive: true, force: true })
     }
+  })
+
+  it("builds cross-platform browser auto-open commands cleanly for Lumora linking", () => {
+    const url = "https://baton.lumorapp.app/?cli=abc&code=1234"
+    const winSpecs = browserOpenSpecs(url, "win32", {})
+    expect(winSpecs[0]).toEqual({
+      cmd: "cmd.exe",
+      args: ["/c", "start", "", `"${url}"`],
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+      sync: true,
+    })
+    expect(winSpecs[1]?.cmd).toBe("rundll32.exe")
+    expect(winSpecs[2]?.cmd).toBe("powershell.exe")
+
+    expect(browserOpenSpecs(url, "darwin", {})[0]?.cmd).toBe("open")
+    expect(browserOpenSpecs(url, "linux", {})[0]?.cmd).toBe("xdg-open")
+    expect(browserOpenSpecs(url, "linux", { PREFIX: "/data/data/com.termux/files/usr" })[0]?.cmd).toBe(
+      "termux-open-url",
+    )
+    expect(browserOpenSpecs(url, "linux", { WSL_DISTRO_NAME: "Ubuntu" })[0]?.cmd).toBe("wslview")
   })
 })

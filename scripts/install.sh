@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/mxgamecoder/baton/main/scripts/install.sh | sh
 set -eu
 
-version=0.4.10
+version=0.4.11
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
 case "$arch" in
@@ -70,9 +70,9 @@ export PATH="$bin_dir:$PATH"
 
 echo ''
 echo 'Baton installed under Lumora. Next steps:'
-echo '  baton login                         # connect Lumora + auto Raw AI + sync'
-echo '  baton auth                          # add another AI provider'
-echo '  cd your-project; baton              # start Alex + Nova'
+echo '  cd your-project; baton              # auto-links Lumora + opens Alex + Nova'
+echo '  baton login                         # link Lumora + auto Raw AI + start'
+echo '  baton models                        # Lumora Raw AI models (rawai/rawai)'
 echo '  baton sync                          # sync workspace with baton.lumorapp.app'
 echo '  baton link                          # local / HTTPS URL for phone access'
 echo '  (restart your shell if baton is not found yet)'

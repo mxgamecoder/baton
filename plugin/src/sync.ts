@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
@@ -227,23 +227,66 @@ export async function writeLumoraSession(batonHome: string, session: LumoraSessi
   await rm(path.join(batonHome, "lumora-skip"), { force: true }).catch(() => undefined)
 }
 
+export function browserOpenSpecs(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ cmd: string; args: string[]; windowsVerbatimArguments?: boolean; windowsHide?: boolean; sync?: boolean }> {
+  if (platform === "win32") {
+    return [
+      {
+        cmd: "cmd.exe",
+        args: ["/c", "start", "", `"${url.replace(/"/g, "")}"`],
+        windowsVerbatimArguments: true,
+        windowsHide: true,
+        sync: true,
+      },
+      {
+        cmd: "rundll32.exe",
+        args: ["url.dll,FileProtocolHandler", url],
+        windowsHide: true,
+        sync: true,
+      },
+      {
+        cmd: "powershell.exe",
+        args: ["-NoProfile", "-Command", `Start-Process '${url.replace(/'/g, "''")}'`],
+        windowsHide: false,
+        sync: true,
+      },
+    ]
+  }
+  if (platform === "darwin") {
+    return [{ cmd: "open", args: [url], sync: true }]
+  }
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) {
+    return [
+      { cmd: "wslview", args: [url], sync: true },
+      { cmd: "cmd.exe", args: ["/c", "start", "", `"${url.replace(/"/g, "")}"`], windowsVerbatimArguments: true, sync: true },
+    ]
+  }
+  const cmd = env.PREFIX?.includes("com.termux") ? "termux-open-url" : "xdg-open"
+  return [{ cmd, args: [url], sync: false }]
+}
+
 export function openBrowserUrl(url: string): boolean {
   try {
-    if (process.platform === "win32") {
-      spawn(
-        "powershell.exe",
-        ["-NoProfile", "-WindowStyle", "Hidden", "-Command", `Start-Process '${url.replace(/'/g, "''")}'`],
-        { detached: true, stdio: "ignore", windowsHide: true },
-      ).unref()
-      return true
+    const specs = browserOpenSpecs(url)
+    for (const spec of specs) {
+      if (spec.sync) {
+        const res = spawnSync(spec.cmd, spec.args, {
+          stdio: "ignore",
+          windowsHide: spec.windowsHide ?? false,
+          windowsVerbatimArguments: spec.windowsVerbatimArguments ?? false,
+          timeout: 4000,
+        })
+        if (!res.error && res.status === 0) return true
+      } else {
+        const child = spawn(spec.cmd, spec.args, { detached: true, stdio: "ignore" })
+        child.unref()
+        return true
+      }
     }
-    if (process.platform === "darwin") {
-      spawn("open", [url], { detached: true, stdio: "ignore" }).unref()
-      return true
-    }
-    const cmd = process.env.PREFIX?.includes("com.termux") ? "termux-open-url" : "xdg-open"
-    spawn(cmd, [url], { detached: true, stdio: "ignore" }).unref()
-    return true
+    return false
   } catch {
     return false
   }
@@ -583,27 +626,15 @@ export async function ensureConnectedOrPrompt(opts: {
   rawAiProvider: Record<string, unknown>
   ensureHome: () => Promise<void>
 }): Promise<boolean> {
-  if (process.env.BATON_NO_ATTACH || process.env.BATON_SKIP_LUMORA) return false
+  if (process.env.BATON_NO_ATTACH || process.env.BATON_SKIP_LUMORA || process.argv.includes("--offline")) return false
   const existing = await readLumoraSession(opts.batonHome)
   if (existing) return true
   const skipFile = path.join(opts.batonHome, "lumora-skip")
   if (existsSync(skipFile)) return false
   if (!process.stdin.isTTY) return false
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  let answer = ""
-  try {
-    console.log("baton: no Lumora account connected yet (enables Raw AI + cloud sync with baton.lumorapp.app).")
-    answer = (await rl.question("Open browser to connect your Lumora account now? [Y/n] ")).trim().toLowerCase()
-  } finally {
-    rl.close()
-  }
-  if (answer === "n" || answer === "no" || answer === "s" || answer === "skip") {
-    await mkdir(opts.batonHome, { recursive: true })
-    await writeFile(skipFile, `${new Date().toISOString()}\n`).catch(() => undefined)
-    console.log("baton: skipped — run `baton login` anytime to connect Lumora.")
-    return false
-  }
+  console.log("baton: no Lumora account connected yet — opening browser to link Lumora (Raw AI + cloud sync)...")
+  console.log("       (press Ctrl+C to cancel, or run with BATON_SKIP_LUMORA=1 for offline mode)")
   try {
     await runLumoraBrowserLogin(opts)
     return true

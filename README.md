@@ -10,7 +10,7 @@ layer on top of OpenCode's agents, tools, sessions and TUI: one binary, no tmux.
 npm i -g @lumorapp/baton
 ```
 
-> **Status: 0.4.10.** Supports Linux x64, Linux arm64 (including Termux), and Windows x64, with browser Lumora login, Lumora Raw AI (`rawai/rawai`) built in, and two-way cloud workspace sync (`baton.lumorapp.app`).
+> **Status: 0.4.11.** Supports Linux x64, Linux arm64 (including Termux), and Windows x64, with automatic browser Lumora login on first launch, Lumora Raw AI (`rawai/rawai`) built in, `/update` self-updating, and two-way cloud workspace sync (`baton.lumorapp.app`).
 
 ## What it is
 
@@ -50,10 +50,11 @@ where state lives, troubleshooting: **[`plugin/README.md`](plugin/README.md)**.
 ```sh
 npm i -g @lumorapp/baton
 
-baton login       # connect Lumora + auto Raw AI + cloud sync
 cd your-project
-baton             # start Alex & Nova
+baton             # opens browser to link Lumora on first run, then starts Alex & Nova
+baton login       # link Lumora + auto Raw AI + launch Alex & Nova
 baton sync        # sync files & session context with baton.lumorapp.app
+baton update      # check and install the latest baton release
 ```
 
 ## Licence
