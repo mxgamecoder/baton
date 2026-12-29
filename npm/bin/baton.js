@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // baton's npm launcher.
 //
 // The real baton is a self-contained folder (compiled launcher + its own OpenCode
