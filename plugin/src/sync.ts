@@ -47,6 +47,7 @@ export interface SyncState {
   siteUrl: string
   lastSyncAt: string | null
   baseHashes: Record<string, string>
+  knownFolders?: string[]
   conflicts: Record<string, ConflictRecord>
 }
 
@@ -162,6 +163,27 @@ export function collectWorkspaceFiles(directory: string): Array<{ path: string; 
   return out
 }
 
+export function collectWorkspaceDirs(directory: string): string[] {
+  const dirs: string[] = []
+  function walk(absDir: string, relPrefix: string) {
+    let entries
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+      if (IGNORED_DIRS.has(entry.name)) continue
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
+      dirs.push(rel)
+      walk(path.join(absDir, entry.name), rel)
+    }
+  }
+  walk(directory, "")
+  return dirs
+}
+
 export function lumoraSessionFile(batonHome: string): string {
   return path.join(batonHome, "lumora.json")
 }
@@ -234,10 +256,11 @@ export async function readSyncState(batonHome: string, directory: string, slug: 
       siteUrl: parsed.siteUrl || DEFAULT_BATON_SITE,
       lastSyncAt: parsed.lastSyncAt ?? null,
       baseHashes: parsed.baseHashes && typeof parsed.baseHashes === "object" ? parsed.baseHashes : {},
+      knownFolders: Array.isArray(parsed.knownFolders) ? parsed.knownFolders.map(String) : [],
       conflicts: parsed.conflicts && typeof parsed.conflicts === "object" ? parsed.conflicts : {},
     }
   } catch {
-    return { slug, siteUrl: DEFAULT_BATON_SITE, lastSyncAt: null, baseHashes: {}, conflicts: {} }
+    return { slug, siteUrl: DEFAULT_BATON_SITE, lastSyncAt: null, baseHashes: {}, knownFolders: [], conflicts: {} }
   }
 }
 
@@ -715,6 +738,10 @@ export async function syncPushProject(opts: {
   const slug = workspaceSlug(opts.directory, opts.slugOverride)
   const state = await readSyncState(opts.batonHome, opts.directory, slug)
   const localFiles = collectWorkspaceFiles(opts.directory)
+  const localDirs = collectWorkspaceDirs(opts.directory)
+  const localDirSet = new Set(localDirs)
+  const prevDirs = Array.isArray(state.knownFolders) ? state.knownFolders : []
+  const deletedDirs = prevDirs.filter((d) => !localDirSet.has(d))
   const localMap = new Map(localFiles.map((f) => [f.path, f]))
 
   const payloadFiles: Array<Record<string, unknown>> = localFiles.map((f) => ({
@@ -753,6 +780,8 @@ export async function syncPushProject(opts: {
         relayLog: opts.relayLog ?? [],
         sessions,
         knownPaths: localFiles.map((f) => f.path),
+        folders: localDirs,
+        deletedFolders: deletedDirs,
         files: payloadFiles,
       },
       timeoutMs: opts.timeoutMs ?? 25000,
@@ -812,8 +841,24 @@ export async function syncPushProject(opts: {
     if (rec) newConflicts.push(rec)
   }
 
+  for (const df of Array.isArray(res.data?.deletedFolders) ? res.data.deletedFolders : []) {
+    const cleanDf = String(df || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    if (!cleanDf || shouldIgnoreRelPath(`${cleanDf}/_probe`)) continue
+    const absDf = path.resolve(opts.directory, cleanDf)
+    try {
+      const entries = readdirSync(absDf)
+      if (entries.length === 0) await rm(absDf, { recursive: true, force: true })
+    } catch {}
+  }
+  for (const cf of Array.isArray(res.data?.folders) ? res.data.folders : []) {
+    const cleanCf = String(cf || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    if (!cleanCf || shouldIgnoreRelPath(`${cleanCf}/_probe`)) continue
+    await mkdir(path.resolve(opts.directory, cleanCf), { recursive: true }).catch(() => undefined)
+  }
+
   state.slug = slug
   state.siteUrl = session.siteUrl
+  state.knownFolders = collectWorkspaceDirs(opts.directory)
   state.lastSyncAt = new Date().toISOString()
   await writeSyncState(opts.batonHome, opts.directory, state)
 
@@ -923,8 +968,24 @@ export async function syncPullProject(opts: {
     if (rec) newConflicts.push(rec)
   }
 
+  for (const cf of Array.isArray(res.data?.folders) ? res.data.folders : []) {
+    const cleanCf = String(cf || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    if (!cleanCf || shouldIgnoreRelPath(`${cleanCf}/_probe`)) continue
+    await mkdir(path.resolve(opts.directory, cleanCf), { recursive: true }).catch(() => undefined)
+  }
+  for (const df of Array.isArray(res.data?.deletedFolders) ? res.data.deletedFolders : []) {
+    const cleanDf = String(df || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    if (!cleanDf || shouldIgnoreRelPath(`${cleanDf}/_probe`)) continue
+    const absDf = path.resolve(opts.directory, cleanDf)
+    try {
+      const entries = readdirSync(absDf)
+      if (entries.length === 0) await rm(absDf, { recursive: true, force: true })
+    } catch {}
+  }
+
   state.slug = slug
   state.siteUrl = session.siteUrl
+  state.knownFolders = collectWorkspaceDirs(opts.directory)
   state.lastSyncAt = new Date().toISOString()
   await writeSyncState(opts.batonHome, opts.directory, state)
 

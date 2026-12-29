@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import {
+  collectWorkspaceDirs,
   collectWorkspaceFiles,
   conflictCopyPath,
   provisionRawAiInBatonHome,
@@ -313,6 +314,78 @@ describe("baton sync & Raw AI provisioning", () => {
       expect(session.rawAiConfigured).toBe(true)
       const saved = JSON.parse(await readFile(path.join(tmp, "lumora.json"), "utf8"))
       expect(saved.token).toBe("jwt_browser_99")
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("collects and syncs nested and empty folders across push and pull", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "baton-dir-sync-"))
+    const home = path.join(tmp, "home")
+    const proj = path.join(tmp, "app")
+    const dataDir = path.join(home, "xdg", "data", "opencode")
+    try {
+      await mkdir(path.join(proj, "src", "empty-sub"), { recursive: true })
+      await mkdir(path.join(proj, ".git"), { recursive: true })
+      await writeFile(path.join(proj, "src", "index.ts"), "export {}\n")
+      await writeLumoraSession(home, {
+        token: "jwt_dir",
+        userId: "u_dir",
+        username: "mxgamecoder",
+        deviceId: "pc1",
+        apiUrl: "https://api.example.test",
+        siteUrl: "https://baton.example.test",
+        rawAiConfigured: true,
+        savedAt: new Date().toISOString(),
+      })
+
+      const dirs = collectWorkspaceDirs(proj)
+      expect(dirs).toEqual(["src", "src/empty-sub"])
+
+      let pushBody: any = null
+      await syncPushProject({
+        batonHome: home,
+        dataDir,
+        directory: proj,
+        quiet: true,
+        fetchImpl: async (url, init) => {
+          pushBody = JSON.parse(String(init?.body || "{}"))
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              applied: 1,
+              results: [{ path: "src/index.ts", status: "applied", sha256: sha256Hex("export {}\n") }],
+              pullFiles: [],
+              conflicts: [],
+              folders: ["src", "src/empty-sub", "cloud-created/nested"],
+              deletedFolders: [],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        },
+      })
+      expect(pushBody.folders).toEqual(["src", "src/empty-sub"])
+      expect(existsSync(path.join(proj, "cloud-created", "nested"))).toBe(true)
+
+      await syncPullProject({
+        batonHome: home,
+        directory: proj,
+        quiet: true,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              ok: true,
+              files: [],
+              deleted: [],
+              conflicts: [],
+              folders: ["src", "cloud-created/nested"],
+              deletedFolders: ["src/empty-sub"],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      })
+      expect(existsSync(path.join(proj, "src", "empty-sub"))).toBe(false)
+      expect(existsSync(path.join(proj, "cloud-created", "nested"))).toBe(true)
     } finally {
       await rm(tmp, { recursive: true, force: true })
     }
