@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // baton's npm launcher.
 //
 // The real baton is a self-contained folder (compiled launcher + its own OpenCode
@@ -6,7 +6,7 @@
 // this package is a thin installer: on first run it downloads the bundle for this
 // platform once, caches it under ~/.baton/runtime, then execs the real binary.
 //
-// Nothing else is needed — no bun, no node after install, no separate opencode.
+// Nothing else is needed â€” no bun, no node after install, no separate opencode.
 
 const { spawn } = require("node:child_process")
 const { createHash } = require("node:crypto")
@@ -43,7 +43,6 @@ async function main() {
   const activeRuntime = resolveRuntimeVersion(home, RUNTIME, PLATFORM)
 
   const name = `baton-${activeRuntime}-${PLATFORM}`
-  const home = process.env.BATON_RUNTIME_HOME || path.join(os.homedir(), ".baton", "runtime")
   const root = path.join(home, activeRuntime)
   const binary = path.join(root, name, process.platform === "win32" ? "baton.exe" : "baton")
 
@@ -67,7 +66,7 @@ async function install(root, name, version = RUNTIME) {
   const url = `${host}/${name}.zip`
   const tmp = path.join(os.tmpdir(), `${name}-${process.pid}.zip`)
 
-  process.stderr.write(`baton: first run — downloading ${name} (about 110 MB)\n`)
+  process.stderr.write(`baton: first run â€” downloading ${name} (about 110 MB)\n`)
 
   try {
     const response = await fetch(url, { redirect: "follow" })
@@ -80,7 +79,7 @@ async function install(root, name, version = RUNTIME) {
     if (expected) {
       const actual = createHash("sha256").update(bytes).digest("hex")
       if (!actual.startsWith(expected.trim().split(/\s+/)[0])) {
-        throw new Error("checksum mismatch — download again")
+        throw new Error("checksum mismatch â€” download again")
       }
     }
 
