@@ -295,6 +295,7 @@ describe("baton sync & Raw AI provisioning", () => {
                 token: "jwt_browser_99",
                 userId: "u_99",
                 username: "mxgamecoder",
+                batonDeviceId: "dev_browser_77",
               }),
               { status: 200, headers: { "content-type": "application/json" } },
             )
@@ -311,9 +312,11 @@ describe("baton sync & Raw AI provisioning", () => {
       expect(openedUrl).toBe("https://baton.example.test/?cli=cli_123&code=ABCD-1234")
       expect(pollCount).toBe(2)
       expect(session.username).toBe("mxgamecoder")
+      expect(session.batonDeviceId).toBe("dev_browser_77")
       expect(session.rawAiConfigured).toBe(true)
       const saved = JSON.parse(await readFile(path.join(tmp, "lumora.json"), "utf8"))
       expect(saved.token).toBe("jwt_browser_99")
+      expect(saved.batonDeviceId).toBe("dev_browser_77")
     } finally {
       await rm(tmp, { recursive: true, force: true })
     }
@@ -333,6 +336,7 @@ describe("baton sync & Raw AI provisioning", () => {
         userId: "u_dir",
         username: "mxgamecoder",
         deviceId: "pc1",
+        batonDeviceId: "dev_dir_1",
         apiUrl: "https://api.example.test",
         siteUrl: "https://baton.example.test",
         rawAiConfigured: true,
@@ -343,6 +347,7 @@ describe("baton sync & Raw AI provisioning", () => {
       expect(dirs).toEqual(["src", "src/empty-sub"])
 
       let pushBody: any = null
+      let pushHeaders: any = null
       await syncPushProject({
         batonHome: home,
         dataDir,
@@ -350,6 +355,7 @@ describe("baton sync & Raw AI provisioning", () => {
         quiet: true,
         fetchImpl: async (url, init) => {
           pushBody = JSON.parse(String(init?.body || "{}"))
+          pushHeaders = init?.headers || {}
           return new Response(
             JSON.stringify({
               ok: true,
@@ -364,6 +370,7 @@ describe("baton sync & Raw AI provisioning", () => {
           )
         },
       })
+      expect(pushHeaders["x-baton-device"]).toBe("dev_dir_1")
       expect(pushBody.folders).toEqual(["src", "src/empty-sub"])
       expect(existsSync(path.join(proj, "cloud-created", "nested"))).toBe(true)
 

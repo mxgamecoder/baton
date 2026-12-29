@@ -25,11 +25,21 @@ export interface LumoraSession {
   readonly username: string
   readonly email?: string
   readonly deviceId: string
+  readonly batonDeviceId?: string
   readonly apiUrl: string
   readonly siteUrl: string
   readonly rawAiConfigured?: boolean
   readonly rawAiPrefix?: string
   readonly savedAt: string
+}
+
+function cliSyncHeaders(session: LumoraSession): Record<string, string> {
+  return {
+    Authorization: `Bearer ${session.token}`,
+    "x-lumora-uid": session.userId,
+    "x-baton-machine": os.hostname(),
+    ...(session.batonDeviceId ? { "x-baton-device": session.batonDeviceId } : {}),
+  }
 }
 
 export interface ConflictRecord {
@@ -497,7 +507,7 @@ export async function runLumoraBrowserLogin(opts: {
 
   const deadline = Date.now() + (opts.timeoutMs ?? 5 * 60 * 1000)
   const interval = opts.pollIntervalMs ?? 1500
-  let approved: { token: string; userId: string; username: string; email?: string; rawAiSecret?: string } | null = null
+  let approved: { token: string; userId: string; username: string; email?: string; batonDeviceId?: string; rawAiSecret?: string } | null = null
 
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, interval))
@@ -520,6 +530,7 @@ export async function runLumoraBrowserLogin(opts: {
         userId: String(pollRes.data.userId || ""),
         username: String(pollRes.data.username || "user"),
         email: pollRes.data.email ? String(pollRes.data.email) : undefined,
+        batonDeviceId: pollRes.data.batonDeviceId ? String(pollRes.data.batonDeviceId) : undefined,
         rawAiSecret: typeof pollRes.data.rawAiSecret === "string" ? pollRes.data.rawAiSecret : undefined,
       }
       break
@@ -544,6 +555,7 @@ export async function runLumoraBrowserLogin(opts: {
     username: approved.username,
     email: approved.email,
     deviceId,
+    ...(approved.batonDeviceId ? { batonDeviceId: approved.batonDeviceId } : {}),
     apiUrl,
     siteUrl,
     rawAiConfigured: rawAi.ok,
@@ -767,10 +779,7 @@ export async function syncPushProject(opts: {
     `${session.siteUrl}/api/sync/workspaces/${encodeURIComponent(slug)}/push`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${session.token}`,
-        "x-lumora-uid": session.userId,
-      },
+      headers: cliSyncHeaders(session),
       body: {
         name: path.basename(opts.directory) || slug,
         source: "sync",
@@ -904,10 +913,7 @@ export async function syncPullProject(opts: {
     `${session.siteUrl}/api/sync/workspaces/${encodeURIComponent(slug)}/pull`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${session.token}`,
-        "x-lumora-uid": session.userId,
-      },
+      headers: cliSyncHeaders(session),
       body: { knownHashes, baseHashes: state.baseHashes },
       timeoutMs: opts.timeoutMs ?? 20000,
     },
@@ -1025,7 +1031,7 @@ export async function resolveSyncConflict(opts: {
         `${session.siteUrl}/api/sync/workspaces/${encodeURIComponent(slug)}/push`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${session.token}`, "x-lumora-uid": session.userId },
+          headers: cliSyncHeaders(session),
           body: {
             files: [{ path: rel, content, sha256: sha, deleted: !exists, forceOverwrite: true }],
           },
@@ -1057,7 +1063,7 @@ export async function resolveSyncConflict(opts: {
         `${session.siteUrl}/api/sync/workspaces/${encodeURIComponent(slug)}/resolve`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${session.token}`, "x-lumora-uid": session.userId },
+          headers: cliSyncHeaders(session),
           body: { path: rel, choice: "use-cloud" },
         },
         opts.fetchImpl,
