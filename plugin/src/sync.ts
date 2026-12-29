@@ -209,6 +209,7 @@ export async function readLumoraSession(batonHome: string): Promise<LumoraSessio
       username: String(data.username || "user"),
       email: data.email ? String(data.email) : undefined,
       deviceId: String(data.deviceId || `baton-cli-${os.hostname()}`),
+      batonDeviceId: data.batonDeviceId ? String(data.batonDeviceId) : undefined,
       apiUrl: (data.apiUrl || DEFAULT_LUMORA_API).replace(/\/+$/, ""),
       siteUrl: (data.siteUrl || DEFAULT_BATON_SITE).replace(/\/+$/, ""),
       rawAiConfigured: Boolean(data.rawAiConfigured),
